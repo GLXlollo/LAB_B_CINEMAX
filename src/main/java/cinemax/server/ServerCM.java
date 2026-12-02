@@ -78,7 +78,9 @@ public class ServerCM {
         } catch (SQLException e) {
             System.err.println("Errore di connessione al database: " + e.getMessage());
             return;
-        }
+        } finally {
+            scanner.close();
+        }   
 
         ExecutorService pool = Executors.newCachedThreadPool();
         try (ServerSocket serverSocket = new ServerSocket(port)) {
@@ -91,6 +93,7 @@ public class ServerCM {
         } catch (IOException e) {
             System.err.println("Errore del ServerSocket: " + e.getMessage());
         } finally {
+            scanner.close();
             pool.shutdown();
         }
     }

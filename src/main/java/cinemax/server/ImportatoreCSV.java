@@ -94,6 +94,8 @@ public class ImportatoreCSV {
 
         } catch (Exception e) {
             e.printStackTrace();
+        } finally {
+            scanner.close();
         }
     }
 }
