@@ -43,7 +43,7 @@ public class Prenotazione implements Serializable {
         this.dataOraProiezione = dataOraProiezione;
         this.numeroBiglietti = numeroBiglietti;
         this.costoUnitario = costoUnitario;
-        this.costoTotale = numeroBiglietti * costoUnitario;
+        this.costoTotale = Math.round(numeroBiglietti * costoUnitario * 100.0) / 100.0;
     }
 
     /**
@@ -90,7 +90,7 @@ public class Prenotazione implements Serializable {
      * Restituisce la data e l'ora della proiezione.
      * @return la data e l'ora nel formato yyyy-MM-dd HH:mm:ss
      */
-    public String getDataOraProiezione() { return dataOraProiezione.trim(); }
+    public String getDataOraProiezione() { return dataOraProiezione == null ? null : dataOraProiezione.trim(); }
     
     /**
      * Restituisce il numero di biglietti prenotati.

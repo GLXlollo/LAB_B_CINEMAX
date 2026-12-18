@@ -115,7 +115,7 @@ public class Proiezione implements Serializable {
      * @param numeroPosti il numero di posti da prenotare
      */
     public void prenotaPosti(int numeroPosti) {
-        if (getPostiLiberi() >= numeroPosti) {
+        if (numeroPosti > 0 && getPostiLiberi() >= numeroPosti) {
             postiPrenotati += numeroPosti;
         }
     }
@@ -126,7 +126,9 @@ public class Proiezione implements Serializable {
      * @param numeroPosti il numero di posti da liberare
      */
     public void liberaPosti(int numeroPosti) {
-        postiPrenotati -= numeroPosti;
+        if (numeroPosti > 0) {
+        postiPrenotati = Math.max(0, postiPrenotati - numeroPosti);
+    }
     }
 
     /**

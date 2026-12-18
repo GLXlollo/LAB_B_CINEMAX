@@ -26,6 +26,9 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Period;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -43,6 +46,17 @@ public class ServerCM {
     private static final int DEFAULT_PORT = 12345;
     private static final String ALFANUMERICO = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    private static final double MAX_PREZZO = 9999.99;
+    private static final int MAX_DURATA_MINUTI = 1440;
+    private static final int MAX_ETA_MINIMA = 21;
+
+    private static final DateTimeFormatter DATA_FMT =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
+    private static final DateTimeFormatter DATA_ORA_FMT =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withResolverStyle(ResolverStyle.STRICT);
+    private static final DateTimeFormatter DATA_ORA_SHORT_FMT =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(ResolverStyle.STRICT);
 
     private static String dbUrl;
     private static String dbUser;
@@ -68,9 +82,24 @@ public class ServerCM {
         System.out.print("Password PostgreSQL: ");
         dbPassword = scanner.nextLine().trim();
 
-        System.out.print("Porta TCP Server (invio per 12345): ");
-        String portStr = scanner.nextLine().trim();
-        int port = portStr.isEmpty() ? DEFAULT_PORT : Integer.parseInt(portStr);
+        int port = DEFAULT_PORT;
+        while (true) {
+            System.out.print("Porta TCP Server (invio per " + DEFAULT_PORT + "): ");
+            String portStr = scanner.nextLine().trim();
+            if (portStr.isEmpty()) {
+                break;
+            }
+            try {
+                int candidata = Integer.parseInt(portStr);
+                if (candidata >= 1 && candidata <= 65535) {
+                    port = candidata;
+                    break;
+                }
+                System.out.println("La porta deve essere compresa tra 1 e 65535.");
+            } catch (NumberFormatException e) {
+                System.out.println("Valore porta non valido. Inserire un numero intero.");
+            }
+        }
 
         dbUrl = "jdbc:postgresql://" + host + ":5432/dbCM";
 
@@ -95,7 +124,6 @@ public class ServerCM {
         } catch (IOException e) {
             System.err.println("Errore del ServerSocket: " + e.getMessage());
         } finally {
-            scanner.close();
             pool.shutdown();
         }
     }
@@ -143,12 +171,51 @@ public class ServerCM {
         return sb.toString();
     }
 
+    private static String generaCodiceUnivocoUnico(Connection conn) throws SQLException {
+        String checkSql = "SELECT 1 FROM prenotazioni WHERE codice_univoco = ?";
+        try (PreparedStatement ps = conn.prepareStatement(checkSql)) {
+            for (int tentativo = 0; tentativo < 10; tentativo++) {
+                String codice = generaCodiceUnivoco();
+                ps.setString(1, codice);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return codice;
+                    }
+                }
+            }
+        }
+        throw new SQLException("Impossibile generare un codice prenotazione univoco");
+    }
+
+    private static LocalDate parseData(String valore) {
+        return LocalDate.parse(valore, DATA_FMT);
+    }
+
+    private static LocalDateTime parseDataOra(String valore) {
+        if (valore.length() == 16) {
+            return LocalDateTime.parse(valore, DATA_ORA_SHORT_FMT);
+        }
+        if (valore.length() == 19) {
+            return LocalDateTime.parse(valore, DATA_ORA_FMT);
+        }
+        throw new DateTimeParseException("Formato data/ora non valido", valore, 0);
+    }
+
+    private static String sanitizzaCampo(String valore) {
+        if (valore == null) {
+            return "";
+        }
+        return valore.replace(";", ",").replace("|", "/").replace("\n", " ").replace("\r", " ");
+    }
+
     /**
      * Gestore dedicato a ciascun client connesso al server.
      */
     private static class ClientHandler implements Runnable {
 
         private final Socket socket;
+        private String loggedUsername;
+        private String loggedRuolo;
 
         /**
          * Costruisce un handler per il socket del client specificato.
@@ -182,6 +249,18 @@ public class ServerCM {
             }
         }
 
+        private boolean verificaRuolo(String ruoloRichiesto, PrintWriter out) {
+            if (loggedUsername == null || loggedRuolo == null) {
+                out.println("ERR|Autenticazione richiesta");
+                return false;
+            }
+            if (!ruoloRichiesto.equals(loggedRuolo)) {
+                out.println("ERR|Permessi insufficienti per questa operazione");
+                return false;
+            }
+            return true;
+        }
+
         private void elaboraRichiesta(String richiesta, PrintWriter out) {
             String[] parti = richiesta.split("\\|", -1);
             String comando = parti[0].toUpperCase();
@@ -190,6 +269,11 @@ public class ServerCM {
                 switch (comando) {
                     case "LOGIN":
                         gestisciLogin(parti, out);
+                        break;
+                    case "LOGOUT":
+                        loggedUsername = null;
+                        loggedRuolo = null;
+                        out.println("OK|Logout effettuato");
                         break;
                     case "REGISTER":
                         gestisciRegistrazione(parti, out);
@@ -243,6 +327,8 @@ public class ServerCM {
                 out.println("ERR|Parametri login mancanti");
                 return;
             }
+            loggedUsername = null;
+            loggedRuolo = null;
             String username = parti[1].trim();
             String passwordHash = sha256(parti[2]);
 
@@ -253,7 +339,11 @@ public class ServerCM {
                 ps.setString(2, passwordHash);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
-                        out.println("OK|" + rs.getString("ruolo") + "|" + rs.getString("nome") + "|" + rs.getString("cognome"));
+                        loggedUsername = username;
+                        loggedRuolo = rs.getString("ruolo");
+                        out.println("OK|" + loggedRuolo + "|"
+                                + sanitizzaCampo(rs.getString("nome")) + "|"
+                                + sanitizzaCampo(rs.getString("cognome")));
                     } else {
                         out.println("ERR|Credenziali non valide");
                     }
@@ -269,15 +359,43 @@ public class ServerCM {
             String username = parti[1].trim();
             String nome = parti[2].trim();
             String cognome = parti[3].trim();
-            String passwordHash = sha256(parti[4]);
+            String passwordRaw = parti[4];
             String dataNascitaStr = parti[5].trim();
             String domicilio = parti[6].trim();
 
-            if (username.isEmpty() || nome.isEmpty() || cognome.isEmpty() || parti[4].isEmpty() || domicilio.isEmpty()) {
-                out.println("ERR|Compilare tutti i campi obbligatori");
+            if (username.isEmpty() || nome.isEmpty() || cognome.isEmpty()
+                    || passwordRaw.trim().isEmpty() || domicilio.isEmpty()) {
+                out.println("ERR|Compilare tutti i campi obbligatori (password non di soli spazi)");
+                return;
+            }
+            if (username.contains(";") || username.contains("|") || username.matches(".*\\s+.*")) {
+                out.println("ERR|Lo username non puo contenere spazi, '|' o ';'");
+                return;
+            }
+            if (username.length() > 50 || nome.length() > 100 || cognome.length() > 100 || domicilio.length() > 150) {
+                out.println("ERR|Uno o piu campi superano la lunghezza massima consentita");
                 return;
             }
 
+            LocalDate dataNascita = null;
+            if (!dataNascitaStr.isEmpty()) {
+                try {
+                    dataNascita = parseData(dataNascitaStr);
+                } catch (DateTimeParseException e) {
+                    out.println("ERR|Formato data non valido (usare YYYY-MM-DD)");
+                    return;
+                }
+                if (dataNascita.isAfter(LocalDate.now())) {
+                    out.println("ERR|La data di nascita non puo essere nel futuro");
+                    return;
+                }
+                if (dataNascita.getYear() < 1900) {
+                    out.println("ERR|La data di nascita deve essere dal 1900 in poi");
+                    return;
+                }
+            }
+
+            String passwordHash = sha256(passwordRaw);
             String sql = "INSERT INTO utenti (username, nome, cognome, password_cifrata, data_nascita, luogo_domicilio, ruolo) "
                        + "VALUES (?, ?, ?, ?, ?, ?, 'CLIENTE')";
             try (Connection conn = getConnection();
@@ -286,10 +404,10 @@ public class ServerCM {
                 ps.setString(2, nome);
                 ps.setString(3, cognome);
                 ps.setString(4, passwordHash);
-                if (dataNascitaStr.isEmpty()) {
+                if (dataNascita == null) {
                     ps.setNull(5, java.sql.Types.DATE);
                 } else {
-                    ps.setDate(5, Date.valueOf(dataNascitaStr));
+                    ps.setDate(5, Date.valueOf(dataNascita));
                 }
                 ps.setString(6, domicilio);
                 ps.executeUpdate();
@@ -300,8 +418,6 @@ public class ServerCM {
                 } else {
                     out.println("ERR|Errore registrazione: " + e.getMessage());
                 }
-            } catch (IllegalArgumentException e) {
-                out.println("ERR|Formato data non valido (usare YYYY-MM-DD)");
             }
         }
 
@@ -310,6 +426,15 @@ public class ServerCM {
             String genere = parti.length > 2 ? parti[2].trim() : "";
             String data = parti.length > 3 ? parti[3].trim() : "";
             String tempoFiltro = parti.length > 4 ? parti[4].trim() : "";
+            LocalDate dataFiltro = null;
+          if (!data.isEmpty()) {
+              try {
+                  dataFiltro = parseData(data);
+              } catch (DateTimeParseException e) {
+                  out.println("ERR|Formato data non valido (usare YYYY-MM-DD)");
+                  return;
+              }
+          }
 
             StringBuilder sql = new StringBuilder(
                 "SELECT p.id_proiezione, f.titolo, f.genere, f.regista, f.anno, f.durata_minuti, f.eta_minima, " +
@@ -319,7 +444,7 @@ public class ServerCM {
 
             if (!titolo.isEmpty()) sql.append("AND LOWER(f.titolo) LIKE LOWER(?) ");
             if (!genere.isEmpty()) sql.append("AND LOWER(f.genere) LIKE LOWER(?) ");
-            if (!data.isEmpty()) sql.append("AND DATE(p.data_ora_proiezione) = ? ");
+            if (dataFiltro != null) sql.append("AND DATE(p.data_ora_proiezione) = ? ");
             if ("1".equals(tempoFiltro)) {
                 sql.append("AND p.data_ora_proiezione >= CURRENT_TIMESTAMP ");
             } else if ("2".equals(tempoFiltro)) {
@@ -336,16 +461,13 @@ public class ServerCM {
                 int idx = 1;
                 if (!titolo.isEmpty()) ps.setString(idx++, "%" + titolo + "%");
                 if (!genere.isEmpty()) ps.setString(idx++, "%" + genere + "%");
-                if (!data.isEmpty()) ps.setDate(idx++, Date.valueOf(data));
+                if (dataFiltro != null) ps.setDate(idx++, Date.valueOf(dataFiltro));
 
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         righe.add(formattaRigaProiezione(rs));
                     }
                 }
-            } catch (IllegalArgumentException e) {
-                out.println("ERR|Formato data non valido (usare YYYY-MM-DD)");
-                return;
             }
 
             out.println("OK|" + righe.size());
@@ -359,7 +481,13 @@ public class ServerCM {
                 out.println("ERR|ID proiezione mancante");
                 return;
             }
-            int idProiezione = Integer.parseInt(parti[1].trim());
+            int idProiezione;
+        try {
+            idProiezione = Integer.parseInt(parti[1].trim());
+        } catch (NumberFormatException e) {
+            out.println("ERR|ID proiezione non valido");
+            return;
+        }
             String sql = "SELECT p.id_proiezione, f.titolo, f.genere, f.regista, f.anno, f.durata_minuti, f.eta_minima, "
                        + "p.data_ora_proiezione, p.prezzo_biglietto, p.posti_disponibili "
                        + "FROM proiezioni p JOIN film f ON p.id_film = f.id_film WHERE p.id_proiezione = ?";
@@ -379,9 +507,9 @@ public class ServerCM {
         private String formattaRigaProiezione(ResultSet rs) throws SQLException {
             return String.join(";",
                 String.valueOf(rs.getInt("id_proiezione")),
-                rs.getString("titolo").replace(";", ","),
-                rs.getString("genere").replace(";", ","),
-                rs.getString("regista").replace(";", ","),
+                sanitizzaCampo(rs.getString("titolo")),
+                sanitizzaCampo(rs.getString("genere")),
+                sanitizzaCampo(rs.getString("regista")),
                 String.valueOf(rs.getInt("anno")),
                 String.valueOf(rs.getInt("durata_minuti")),
                 String.valueOf(rs.getInt("eta_minima")),
@@ -392,13 +520,27 @@ public class ServerCM {
         }
 
         private void gestisciPrenotazione(String[] parti, PrintWriter out) throws SQLException {
+            if (!verificaRuolo("CLIENTE", out)) {
+              return;
+            }
             if (parti.length < 4) {
                 out.println("ERR|Parametri prenotazione mancanti");
                 return;
             }
             String username = parti[1].trim();
-            int idProiezione = Integer.parseInt(parti[2].trim());
-            int numBiglietti = Integer.parseInt(parti[3].trim());
+        if (!loggedUsername.equals(username)) {
+            out.println("ERR|Utente non corrispondente alla sessione attiva");
+            return;
+        }
+        int idProiezione;
+        int numBiglietti;
+        try {
+            idProiezione = Integer.parseInt(parti[2].trim());
+            numBiglietti = Integer.parseInt(parti[3].trim());
+        } catch (NumberFormatException e) {
+            out.println("ERR|ID proiezione o numero biglietti non valido");
+            return;
+        }
 
             if (numBiglietti <= 0) {
                 out.println("ERR|Il numero di biglietti deve essere maggiore di zero");
@@ -484,7 +626,7 @@ public class ServerCM {
                     }
 
                     // 6. Genera codice univoco e inserisce prenotazione
-                    String codice = generaCodiceUnivoco();
+                    String codice = generaCodiceUnivocoUnico(conn);
                     double costoTotale = Math.round(prezzoUnitario * numBiglietti * 100.0) / 100.0;
 
                     String sqlInsert = "INSERT INTO prenotazioni (codice_univoco, username_cliente, id_proiezione, numero_biglietti, costo_unitario, costo_totale) "
@@ -511,11 +653,18 @@ public class ServerCM {
         }
 
         private void gestisciMiePrenotazioni(String[] parti, PrintWriter out) throws SQLException {
+            if (!verificaRuolo("CLIENTE", out)) {
+              return;
+            }
             if (parti.length < 2) {
                 out.println("ERR|Username mancante");
                 return;
             }
             String username = parti[1].trim();
+            if (!loggedUsername.equals(username)) {
+              out.println("ERR|Utente non corrispondente alla sessione attiva");
+              return;
+            }
             String sql = "SELECT pr.codice_univoco, f.titolo, p.data_ora_proiezione, pr.numero_biglietti, pr.costo_unitario, pr.costo_totale "
                        + "FROM prenotazioni pr "
                        + "JOIN proiezioni p ON pr.id_proiezione = p.id_proiezione "
@@ -529,8 +678,8 @@ public class ServerCM {
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         righe.add(String.join(";",
-                            rs.getString("codice_univoco"),
-                            rs.getString("titolo").replace(";", ","),
+                            sanitizzaCampo(rs.getString("codice_univoco")),
+                            sanitizzaCampo(rs.getString("titolo")),
                             rs.getTimestamp("data_ora_proiezione").toString(),
                             String.valueOf(rs.getInt("numero_biglietti")),
                             rs.getBigDecimal("costo_unitario").toPlainString(),
@@ -547,13 +696,26 @@ public class ServerCM {
         }
 
         private void gestisciModificaPrenotazione(String[] parti, PrintWriter out) throws SQLException {
+            if (!verificaRuolo("CLIENTE", out)) {
+              return;
+            }
             if (parti.length < 4) {
                 out.println("ERR|Parametri modifica prenotazione mancanti");
                 return;
             }
             String username = parti[1].trim();
+            if (!loggedUsername.equals(username)) {
+              out.println("ERR|Utente non corrispondente alla sessione attiva");
+              return;
+            }
             String codice = parti[2].trim().toUpperCase();
-            int nuovoIdProiezione = Integer.parseInt(parti[3].trim());
+            int nuovoIdProiezione;
+            try {
+                nuovoIdProiezione = Integer.parseInt(parti[3].trim());
+            } catch (NumberFormatException e) {
+                out.println("ERR|ID nuova proiezione non valido");
+                return;
+            }
 
             try (Connection conn = getConnection()) {
                 conn.setAutoCommit(false);
@@ -687,32 +849,50 @@ public class ServerCM {
         }
 
         private void gestisciCancellaPrenotazione(String[] parti, PrintWriter out) throws SQLException {
+            if (!verificaRuolo("CLIENTE", out)) {
+              return;
+            }
             if (parti.length < 3) {
                 out.println("ERR|Parametri cancellazione mancanti");
                 return;
             }
             String username = parti[1].trim();
+            if (!loggedUsername.equals(username)) {
+              out.println("ERR|Utente non corrispondente alla sessione attiva");
+              return;
+          }
             String codice = parti[2].trim().toUpperCase();
 
             try (Connection conn = getConnection()) {
                 conn.setAutoCommit(false);
                 try {
                     int idProiezione;
-                    int numBiglietti;
-                    String sqlSelect = "SELECT id_proiezione, numero_biglietti FROM prenotazioni WHERE codice_univoco = ? AND username_cliente = ? FOR UPDATE";
-                    try (PreparedStatement ps = conn.prepareStatement(sqlSelect)) {
-                        ps.setString(1, codice);
-                        ps.setString(2, username);
-                        try (ResultSet rs = ps.executeQuery()) {
-                            if (!rs.next()) {
-                                conn.rollback();
-                                out.println("ERR|Prenotazione non trovata per questo utente");
-                                return;
-                            }
-                            idProiezione = rs.getInt("id_proiezione");
-                            numBiglietti = rs.getInt("numero_biglietti");
-                        }
-                    }
+                  int numBiglietti;
+                  Timestamp dataOraProj;
+                  String sqlSelect = "SELECT pr.id_proiezione, pr.numero_biglietti, p.data_ora_proiezione "
+                                   + "FROM prenotazioni pr "
+                                   + "JOIN proiezioni p ON pr.id_proiezione = p.id_proiezione "
+                                   + "WHERE pr.codice_univoco = ? AND pr.username_cliente = ? FOR UPDATE OF pr";
+                  try (PreparedStatement ps = conn.prepareStatement(sqlSelect)) {
+                      ps.setString(1, codice);
+                      ps.setString(2, username);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          if (!rs.next()) {
+                              conn.rollback();
+                              out.println("ERR|Prenotazione non trovata per questo utente");
+                              return;
+                          }
+                          idProiezione = rs.getInt("id_proiezione");
+                          numBiglietti = rs.getInt("numero_biglietti");
+                          dataOraProj = rs.getTimestamp("data_ora_proiezione");
+                      }
+                  }
+
+                  if (!dataOraProj.toLocalDateTime().isAfter(LocalDateTime.now())) {
+                      conn.rollback();
+                      out.println("ERR|Impossibile cancellare una prenotazione relativa a una proiezione gia passata o iniziata");
+                      return;
+                  }
 
                     try (PreparedStatement psDel = conn.prepareStatement("DELETE FROM prenotazioni WHERE codice_univoco = ?")) {
                         psDel.setString(1, codice);
@@ -738,213 +918,358 @@ public class ServerCM {
         }
 
         private void gestisciAggiungiProiezione(String[] parti, PrintWriter out) throws SQLException {
-            if (parti.length < 9) {
-                out.println("ERR|Parametri proiezione mancanti");
-                return;
-            }
-            String titolo = parti[1].trim();
-            String genere = parti[2].trim();
-            String regista = parti[3].trim();
-            int anno = Integer.parseInt(parti[4].trim());
-            int durata = Integer.parseInt(parti[5].trim());
-            int etaMinima = Integer.parseInt(parti[6].trim());
-            String dataOraStr = parti[7].trim();
-            if (dataOraStr.length() == 16) dataOraStr += ":00";
-            double prezzo = Double.parseDouble(parti[8].trim());
+          if (!verificaRuolo("PROIEZIONISTA", out)) {
+              return;
+          }
+          if (parti.length < 9) {
+              out.println("ERR|Parametri proiezione mancanti");
+              return;
+          }
+          String titolo = parti[1].trim();
+          String genere = parti[2].trim();
+          String regista = parti[3].trim();
+          if (titolo.isEmpty() || genere.isEmpty() || regista.isEmpty()) {
+              out.println("ERR|Titolo, genere e regista sono obbligatori");
+              return;
+          }
+          if (titolo.length() > 255 || genere.length() > 100 || regista.length() > 150) {
+              out.println("ERR|Titolo, genere o regista superano la lunghezza massima consentita");
+              return;
+          }
 
-            String sqlFilm = "INSERT INTO film (titolo, genere, regista, anno, durata_minuti, eta_minima) "
-                           + "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (titolo) DO UPDATE SET titolo = EXCLUDED.titolo RETURNING id_film, durata_minuti";
-            String sqlOverlap = "SELECT f.titolo, p.data_ora_proiezione FROM proiezioni p "
-                              + "JOIN film f ON p.id_film = f.id_film "
-                              + "WHERE p.data_ora_proiezione < ? AND (p.data_ora_proiezione + (f.durata_minuti * INTERVAL '1 minute')) > ?";
-            String sqlProj = "INSERT INTO proiezioni (id_film, data_ora_proiezione, prezzo_biglietto, posti_disponibili) "
-                           + "VALUES (?, ?, ?, 200) RETURNING id_proiezione";
+          int anno;
+          int durata;
+          int etaMinima;
+          double prezzo;
+          try {
+              anno = Integer.parseInt(parti[4].trim());
+              durata = Integer.parseInt(parti[5].trim());
+              etaMinima = Integer.parseInt(parti[6].trim());
+              prezzo = Double.parseDouble(parti[8].trim().replace(",", "."));
+          } catch (NumberFormatException e) {
+              out.println("ERR|Anno, durata, eta minima o prezzo non validi");
+              return;
+          }
 
-            try (Connection conn = getConnection()) {
-                conn.setAutoCommit(false);
-                try {
-                    Timestamp inizioTs = Timestamp.valueOf(dataOraStr);
-                    int idFilm;
-                    int durataEffettiva;
-                    try (PreparedStatement psFilm = conn.prepareStatement(sqlFilm)) {
-                        psFilm.setString(1, titolo);
-                        psFilm.setString(2, genere);
-                        psFilm.setString(3, regista);
-                        psFilm.setInt(4, anno);
-                        psFilm.setInt(5, durata);
-                        psFilm.setInt(6, etaMinima);
-                        try (ResultSet rs = psFilm.executeQuery()) {
-                            rs.next();
-                            idFilm = rs.getInt(1);
-                            durataEffettiva = rs.getInt(2);
-                        }
-                    }
-                    Timestamp fineTs = Timestamp.valueOf(inizioTs.toLocalDateTime().plusMinutes(durataEffettiva));
+          int annoMax = LocalDate.now().getYear() + 2;
+          if (anno <= 1880 || anno > annoMax) {
+              out.println("ERR|L'anno deve essere compreso tra 1881 e " + annoMax);
+              return;
+          }
+          if (durata <= 0 || durata > MAX_DURATA_MINUTI) {
+              out.println("ERR|La durata deve essere compresa tra 1 e " + MAX_DURATA_MINUTI + " minuti");
+              return;
+          }
+          if (etaMinima < 0 || etaMinima > MAX_ETA_MINIMA) {
+              out.println("ERR|L'eta minima deve essere compresa tra 0 e " + MAX_ETA_MINIMA);
+              return;
+          }
+          if (!Double.isFinite(prezzo) || prezzo < 0 || prezzo > MAX_PREZZO) {
+              out.println("ERR|Il prezzo del biglietto deve essere compreso tra 0 e " + MAX_PREZZO);
+              return;
+          }
 
-                    try (PreparedStatement psOvl = conn.prepareStatement(sqlOverlap)) {
-                        psOvl.setTimestamp(1, fineTs);
-                        psOvl.setTimestamp(2, inizioTs);
-                        try (ResultSet rsOvl = psOvl.executeQuery()) {
-                            if (rsOvl.next()) {
-                                conn.rollback();
-                                out.println("ERR|Sovrapposizione con la proiezione '" + rsOvl.getString("titolo")
-                                          + "' del " + rsOvl.getTimestamp("data_ora_proiezione"));
-                                return;
-                            }
-                        }
-                    }
+          LocalDateTime inizio;
+          try {
+              inizio = parseDataOra(parti[7].trim());
+          } catch (DateTimeParseException e) {
+              out.println("ERR|Formato data/ora non valido (usare YYYY-MM-DD HH:MM o YYYY-MM-DD HH:MM:SS)");
+              return;
+          }
+          if (!inizio.isAfter(LocalDateTime.now())) {
+              out.println("ERR|Impossibile inserire una proiezione nel passato o gia iniziata");
+              return;
+          }
 
-                    int idProj;
-                    try (PreparedStatement psProj = conn.prepareStatement(sqlProj)) {
-                        psProj.setInt(1, idFilm);
-                        psProj.setTimestamp(2, inizioTs);
-                        psProj.setDouble(3, prezzo);
-                        try (ResultSet rs = psProj.executeQuery()) {
-                            rs.next();
-                            idProj = rs.getInt(1);
-                        }
-                    }
+          String sqlFindFilm = "SELECT id_film, titolo, genere, regista, anno, durata_minuti, eta_minima "
+                             + "FROM film WHERE LOWER(titolo) = LOWER(?) LIMIT 1";
+          String sqlInsertFilm = "INSERT INTO film (titolo, genere, regista, anno, durata_minuti, eta_minima) "
+                               + "VALUES (?, ?, ?, ?, ?, ?) RETURNING id_film, durata_minuti";
+          String sqlOverlap = "SELECT f.titolo, p.data_ora_proiezione FROM proiezioni p "
+                            + "JOIN film f ON p.id_film = f.id_film "
+                            + "WHERE p.data_ora_proiezione < ? AND (p.data_ora_proiezione + (f.durata_minuti * INTERVAL '1 minute')) > ?";
+          String sqlProj = "INSERT INTO proiezioni (id_film, data_ora_proiezione, prezzo_biglietto, posti_disponibili) "
+                         + "VALUES (?, ?, ?, 200) RETURNING id_proiezione";
 
-                    conn.commit();
-                    out.println("OK|Proiezione inserita con ID " + idProj);
-                } catch (SQLException e) {
-                    conn.rollback();
-                    if ("23505".equals(e.getSQLState())) {
-                        out.println("ERR|Esiste gia una proiezione programmata in questa data e ora");
-                    } else {
-                        out.println("ERR|Errore inserimento proiezione: " + e.getMessage());
-                    }
-                } catch (IllegalArgumentException e) {
-                    conn.rollback();
-                    out.println("ERR|Formato data/ora non valido (usare YYYY-MM-DD HH:MM:SS)");
-                } finally {
-                    conn.setAutoCommit(true);
-                }
-            }
-        }
+          try (Connection conn = getConnection()) {
+              conn.setAutoCommit(false);
+              try {
+                  int idFilm;
+                  int durataEffettiva;
+                  String notaMetadati = "";
+
+                  try (PreparedStatement psFind = conn.prepareStatement(sqlFindFilm)) {
+                      psFind.setString(1, titolo);
+                      try (ResultSet rs = psFind.executeQuery()) {
+                          if (rs.next()) {
+                              idFilm = rs.getInt("id_film");
+                              durataEffettiva = rs.getInt("durata_minuti");
+                              boolean metadatiDiversi =
+                                      !rs.getString("genere").equalsIgnoreCase(genere)
+                                      || !rs.getString("regista").equalsIgnoreCase(regista)
+                                      || rs.getInt("anno") != anno
+                                      || durataEffettiva != durata
+                                      || rs.getInt("eta_minima") != etaMinima;
+                              if (metadatiDiversi) {
+                                  notaMetadati = " (Nota: film gia presente come '"
+                                          + sanitizzaCampo(rs.getString("titolo"))
+                                          + "', mantenuti metadati esistenti)";
+                              }
+                          } else {
+                              try (PreparedStatement psFilm = conn.prepareStatement(sqlInsertFilm)) {
+                                  psFilm.setString(1, titolo);
+                                  psFilm.setString(2, genere);
+                                  psFilm.setString(3, regista);
+                                  psFilm.setInt(4, anno);
+                                  psFilm.setInt(5, durata);
+                                  psFilm.setInt(6, etaMinima);
+                                  try (ResultSet rsIns = psFilm.executeQuery()) {
+                                      rsIns.next();
+                                      idFilm = rsIns.getInt(1);
+                                      durataEffettiva = rsIns.getInt(2);
+                                  }
+                              }
+                          }
+                      }
+                  }
+
+                  Timestamp inizioTs = Timestamp.valueOf(inizio);
+                  Timestamp fineTs = Timestamp.valueOf(inizio.plusMinutes(durataEffettiva));
+
+                  try (PreparedStatement psOvl = conn.prepareStatement(sqlOverlap)) {
+                      psOvl.setTimestamp(1, fineTs);
+                      psOvl.setTimestamp(2, inizioTs);
+                      try (ResultSet rsOvl = psOvl.executeQuery()) {
+                          if (rsOvl.next()) {
+                              conn.rollback();
+                              out.println("ERR|Sovrapposizione con la proiezione '"
+                                      + sanitizzaCampo(rsOvl.getString("titolo"))
+                                      + "' del " + rsOvl.getTimestamp("data_ora_proiezione"));
+                              return;
+                          }
+                      }
+                  }
+
+                  int idProj;
+                  try (PreparedStatement psProj = conn.prepareStatement(sqlProj)) {
+                      psProj.setInt(1, idFilm);
+                      psProj.setTimestamp(2, inizioTs);
+                      psProj.setDouble(3, prezzo);
+                      try (ResultSet rs = psProj.executeQuery()) {
+                          rs.next();
+                          idProj = rs.getInt(1);
+                      }
+                  }
+
+                  conn.commit();
+                  out.println("OK|Proiezione inserita con ID " + idProj + notaMetadati);
+              } catch (SQLException e) {
+                  conn.rollback();
+                  if ("23505".equals(e.getSQLState())) {
+                      out.println("ERR|Esiste gia una proiezione programmata in questa data e ora");
+                  } else {
+                      out.println("ERR|Errore inserimento proiezione: " + e.getMessage());
+                  }
+              } finally {
+                  conn.setAutoCommit(true);
+              }
+          }
+      }
 
         private void gestisciModificaProiezione(String[] parti, PrintWriter out) throws SQLException {
-            if (parti.length < 3) {
-                out.println("ERR|Parametri modifica proiezione mancanti");
-                return;
-            }
-            int idProiezione = Integer.parseInt(parti[1].trim());
-            String nuovaDataOraStr = parti[2].trim();
-            if (nuovaDataOraStr.length() == 16) nuovaDataOraStr += ":00";
-            String nuovoPrezzoStr = parti.length > 3 ? parti[3].trim() : "";
+          if (!verificaRuolo("PROIEZIONISTA", out)) {
+              return;
+          }
+          if (parti.length < 3) {
+              out.println("ERR|Parametri modifica proiezione mancanti");
+              return;
+          }
+          int idProiezione;
+          try {
+              idProiezione = Integer.parseInt(parti[1].trim());
+          } catch (NumberFormatException e) {
+              out.println("ERR|ID proiezione non valido");
+              return;
+          }
 
-            try (Connection conn = getConnection()) {
-                conn.setAutoCommit(false);
-                try {
-                    Timestamp nuovoInizio = Timestamp.valueOf(nuovaDataOraStr);
-                    int durata;
-                    double prezzoAttuale;
+          LocalDateTime nuovoInizio;
+          try {
+              nuovoInizio = parseDataOra(parti[2].trim());
+          } catch (DateTimeParseException e) {
+              out.println("ERR|Formato data/ora non valido (usare YYYY-MM-DD HH:MM o YYYY-MM-DD HH:MM:SS)");
+              return;
+          }
+          if (!nuovoInizio.isAfter(LocalDateTime.now())) {
+              out.println("ERR|La nuova data e ora della proiezione deve essere futura");
+              return;
+          }
 
-                    String sqlInfo = "SELECT f.durata_minuti, p.prezzo_biglietto "
-                                   + "FROM proiezioni p JOIN film f ON p.id_film = f.id_film "
-                                   + "WHERE p.id_proiezione = ? FOR UPDATE OF p";
-                    try (PreparedStatement psInfo = conn.prepareStatement(sqlInfo)) {
-                        psInfo.setInt(1, idProiezione);
-                        try (ResultSet rs = psInfo.executeQuery()) {
-                            if (!rs.next()) {
-                                conn.rollback();
-                                out.println("ERR|Proiezione non trovata");
-                                return;
-                            }
-                            durata = rs.getInt("durata_minuti");
-                            prezzoAttuale = rs.getDouble("prezzo_biglietto");
-                        }
-                    }
+          String nuovoPrezzoStr = parti.length > 3 ? parti[3].trim() : "";
+          Double nuovoPrezzoParsed = null;
+          if (!nuovoPrezzoStr.isEmpty()) {
+              try {
+                  nuovoPrezzoParsed = Double.parseDouble(nuovoPrezzoStr.replace(",", "."));
+              } catch (NumberFormatException e) {
+                  out.println("ERR|Prezzo non valido");
+                  return;
+              }
+              if (!Double.isFinite(nuovoPrezzoParsed) || nuovoPrezzoParsed < 0 || nuovoPrezzoParsed > MAX_PREZZO) {
+                  out.println("ERR|Il prezzo del biglietto deve essere compreso tra 0 e " + MAX_PREZZO);
+                  return;
+              }
+          }
 
-                    try (PreparedStatement psCount = conn.prepareStatement(
-                            "SELECT COUNT(*) FROM prenotazioni WHERE id_proiezione = ?")) {
-                        psCount.setInt(1, idProiezione);
-                        try (ResultSet rsCnt = psCount.executeQuery()) {
-                            rsCnt.next();
-                            if (rsCnt.getInt(1) > 0) {
-                                conn.rollback();
-                                out.println("ERR|Impossibile modificare: esistono gia prenotazioni per questa proiezione");
-                                return;
-                            }
-                        }
-                    }
+          try (Connection conn = getConnection()) {
+              conn.setAutoCommit(false);
+              try {
+                  int durata;
+                  double prezzoAttuale;
+                  Timestamp dataAttuale;
 
-                    Timestamp nuovaFine = Timestamp.valueOf(nuovoInizio.toLocalDateTime().plusMinutes(durata));
-                    String sqlOverlap = "SELECT f.titolo, p.data_ora_proiezione FROM proiezioni p "
-                                      + "JOIN film f ON p.id_film = f.id_film "
-                                      + "WHERE p.id_proiezione <> ? "
-                                      + "AND p.data_ora_proiezione < ? "
-                                      + "AND (p.data_ora_proiezione + (f.durata_minuti * INTERVAL '1 minute')) > ?";
-                    try (PreparedStatement psOvl = conn.prepareStatement(sqlOverlap)) {
-                        psOvl.setInt(1, idProiezione);
-                        psOvl.setTimestamp(2, nuovaFine);
-                        psOvl.setTimestamp(3, nuovoInizio);
-                        try (ResultSet rsOvl = psOvl.executeQuery()) {
-                            if (rsOvl.next()) {
-                                conn.rollback();
-                                out.println("ERR|Sovrapposizione con la proiezione '" + rsOvl.getString("titolo")
-                                          + "' del " + rsOvl.getTimestamp("data_ora_proiezione"));
-                                return;
-                            }
-                        }
-                    }
+                  String sqlInfo = "SELECT f.durata_minuti, p.prezzo_biglietto, p.data_ora_proiezione "
+                                 + "FROM proiezioni p JOIN film f ON p.id_film = f.id_film "
+                                 + "WHERE p.id_proiezione = ? FOR UPDATE OF p";
+                  try (PreparedStatement psInfo = conn.prepareStatement(sqlInfo)) {
+                      psInfo.setInt(1, idProiezione);
+                      try (ResultSet rs = psInfo.executeQuery()) {
+                          if (!rs.next()) {
+                              conn.rollback();
+                              out.println("ERR|Proiezione non trovata");
+                              return;
+                          }
+                          durata = rs.getInt("durata_minuti");
+                          prezzoAttuale = rs.getDouble("prezzo_biglietto");
+                          dataAttuale = rs.getTimestamp("data_ora_proiezione");
+                      }
+                  }
 
-                    double prezzoFinale = nuovoPrezzoStr.isEmpty()
-                        ? prezzoAttuale
-                        : Double.parseDouble(nuovoPrezzoStr.replace(",", "."));
-                    if (prezzoFinale < 0) {
-                        conn.rollback();
-                        out.println("ERR|Il prezzo del biglietto non puo essere negativo");
-                        return;
-                    }
+                  if (!dataAttuale.toLocalDateTime().isAfter(LocalDateTime.now())) {
+                      conn.rollback();
+                      out.println("ERR|Impossibile modificare una proiezione gia passata o iniziata");
+                      return;
+                  }
 
-                    try (PreparedStatement psUpd = conn.prepareStatement(
-                            "UPDATE proiezioni SET data_ora_proiezione = ?, prezzo_biglietto = ? WHERE id_proiezione = ?")) {
-                        psUpd.setTimestamp(1, nuovoInizio);
-                        psUpd.setDouble(2, prezzoFinale);
-                        psUpd.setInt(3, idProiezione);
-                        psUpd.executeUpdate();
-                    }
+                  try (PreparedStatement psCount = conn.prepareStatement(
+                          "SELECT COUNT(*) FROM prenotazioni WHERE id_proiezione = ?")) {
+                      psCount.setInt(1, idProiezione);
+                      try (ResultSet rsCnt = psCount.executeQuery()) {
+                          rsCnt.next();
+                          if (rsCnt.getInt(1) > 0) {
+                              conn.rollback();
+                              out.println("ERR|Impossibile modificare: esistono gia prenotazioni per questa proiezione");
+                              return;
+                          }
+                      }
+                  }
 
-                    conn.commit();
-                    out.println("OK|Proiezione " + idProiezione + " modificata con successo");
-                } catch (IllegalArgumentException e) {
-                    conn.rollback();
-                    out.println("ERR|Formato data/ora o prezzo non valido (usare YYYY-MM-DD HH:MM:SS)");
-                } catch (Exception e) {
-                    conn.rollback();
-                    throw e;
-                } finally {
-                    conn.setAutoCommit(true);
-                }
-            }
-        }
+                  Timestamp inizioTs = Timestamp.valueOf(nuovoInizio);
+                  Timestamp fineTs = Timestamp.valueOf(nuovoInizio.plusMinutes(durata));
+                  String sqlOverlap = "SELECT f.titolo, p.data_ora_proiezione FROM proiezioni p "
+                                    + "JOIN film f ON p.id_film = f.id_film "
+                                    + "WHERE p.id_proiezione <> ? "
+                                    + "AND p.data_ora_proiezione < ? "
+                                    + "AND (p.data_ora_proiezione + (f.durata_minuti * INTERVAL '1 minute')) > ?";
+                  try (PreparedStatement psOvl = conn.prepareStatement(sqlOverlap)) {
+                      psOvl.setInt(1, idProiezione);
+                      psOvl.setTimestamp(2, fineTs);
+                      psOvl.setTimestamp(3, inizioTs);
+                      try (ResultSet rsOvl = psOvl.executeQuery()) {
+                          if (rsOvl.next()) {
+                              conn.rollback();
+                              out.println("ERR|Sovrapposizione con la proiezione '"
+                                      + sanitizzaCampo(rsOvl.getString("titolo"))
+                                      + "' del " + rsOvl.getTimestamp("data_ora_proiezione"));
+                              return;
+                          }
+                      }
+                  }
+
+                  double prezzoFinale = nuovoPrezzoParsed == null ? prezzoAttuale : nuovoPrezzoParsed;
+                  try (PreparedStatement psUpd = conn.prepareStatement(
+                          "UPDATE proiezioni SET data_ora_proiezione = ?, prezzo_biglietto = ? WHERE id_proiezione = ?")) {
+                      psUpd.setTimestamp(1, inizioTs);
+                      psUpd.setDouble(2, prezzoFinale);
+                      psUpd.setInt(3, idProiezione);
+                      psUpd.executeUpdate();
+                  }
+
+                  conn.commit();
+                  out.println("OK|Proiezione " + idProiezione + " modificata con successo");
+              } catch (Exception e) {
+                  conn.rollback();
+                  throw e;
+              } finally {
+                  conn.setAutoCommit(true);
+              }
+          }
+      }
 
         private void gestisciEliminaProiezione(String[] parti, PrintWriter out) throws SQLException {
-            if (parti.length < 2) {
-                out.println("ERR|ID proiezione mancante");
-                return;
-            }
-            int idProiezione = Integer.parseInt(parti[1].trim());
-            try (Connection conn = getConnection();
-                 PreparedStatement ps = conn.prepareStatement("DELETE FROM proiezioni WHERE id_proiezione = ?")) {
-                ps.setInt(1, idProiezione);
-                int righe = ps.executeUpdate();
-                if (righe > 0) {
-                    out.println("OK|Proiezione " + idProiezione + " eliminata");
-                } else {
-                    out.println("ERR|Proiezione non trovata");
-                }
-            } catch (SQLException e) {
-                if ("23503".equals(e.getSQLState())) {
-                    out.println("ERR|Impossibile eliminare: esistono gia prenotazioni per questa proiezione");
-                } else {
-                    out.println("ERR|Errore eliminazione: " + e.getMessage());
-                }
-            }
-        }
+          if (!verificaRuolo("PROIEZIONISTA", out)) {
+              return;
+          }
+          if (parti.length < 2) {
+              out.println("ERR|ID proiezione mancante");
+              return;
+          }
+          int idProiezione;
+          try {
+              idProiezione = Integer.parseInt(parti[1].trim());
+          } catch (NumberFormatException e) {
+              out.println("ERR|ID proiezione non valido");
+              return;
+          }
+
+          try (Connection conn = getConnection()) {
+              conn.setAutoCommit(false);
+              try {
+                  Timestamp dataOraProj;
+                  try (PreparedStatement psCheck = conn.prepareStatement(
+                          "SELECT data_ora_proiezione FROM proiezioni WHERE id_proiezione = ? FOR UPDATE")) {
+                      psCheck.setInt(1, idProiezione);
+                      try (ResultSet rs = psCheck.executeQuery()) {
+                          if (!rs.next()) {
+                              conn.rollback();
+                              out.println("ERR|Proiezione non trovata");
+                              return;
+                          }
+                          dataOraProj = rs.getTimestamp("data_ora_proiezione");
+                      }
+                  }
+
+                  if (!dataOraProj.toLocalDateTime().isAfter(LocalDateTime.now())) {
+                      conn.rollback();
+                      out.println("ERR|Impossibile eliminare una proiezione gia passata o iniziata");
+                      return;
+                  }
+
+                  try (PreparedStatement ps = conn.prepareStatement("DELETE FROM proiezioni WHERE id_proiezione = ?")) {
+                      ps.setInt(1, idProiezione);
+                      ps.executeUpdate();
+                  }
+
+                  conn.commit();
+                  out.println("OK|Proiezione " + idProiezione + " eliminata");
+              } catch (SQLException e) {
+                  conn.rollback();
+                  if ("23503".equals(e.getSQLState())) {
+                      out.println("ERR|Impossibile eliminare: esistono gia prenotazioni per questa proiezione");
+                  } else {
+                      out.println("ERR|Errore eliminazione: " + e.getMessage());
+                  }
+              } catch (Exception e) {
+                  conn.rollback();
+                  throw e;
+              } finally {
+                  conn.setAutoCommit(true);
+              }
+          }
+      }
 
         private void gestisciVerificaCodice(String[] parti, PrintWriter out) throws SQLException {
+            if (!verificaRuolo("BIGLIETTAIO", out)) {
+              return;
+            }
             if (parti.length < 2) {
                 out.println("ERR|Codice prenotazione mancante");
                 return;
@@ -963,10 +1288,10 @@ public class ServerCM {
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
                         String info = String.join(";",
-                            rs.getString("codice_univoco"),
-                            rs.getString("username"),
-                            rs.getString("nome") + " " + rs.getString("cognome"),
-                            rs.getString("titolo").replace(";", ","),
+                            sanitizzaCampo(rs.getString("codice_univoco")),
+                            sanitizzaCampo(rs.getString("username")),
+                            sanitizzaCampo(rs.getString("nome") + " " + rs.getString("cognome")),
+                            sanitizzaCampo(rs.getString("titolo")),
                             rs.getTimestamp("data_ora_proiezione").toString(),
                             String.valueOf(rs.getInt("numero_biglietti")),
                             rs.getBigDecimal("costo_totale").toPlainString()
@@ -980,11 +1305,28 @@ public class ServerCM {
         }
 
         private void gestisciCercaPrenotazioni(String[] parti, PrintWriter out) throws SQLException {
+            if (!verificaRuolo("BIGLIETTAIO", out)) {
+              return;
+            }
             String codice = parti.length > 1 ? parti[1].trim() : "";
             String nomeCognome = parti.length > 2 ? parti[2].trim() : "";
             String titoloFilm = parti.length > 3 ? parti[3].trim() : "";
-            String dataDa = parti.length > 4 ? parti[4].trim() : "";
-            String dataA = parti.length > 5 ? parti[5].trim() : "";
+            String dataDaStr = parti.length > 4 ? parti[4].trim() : "";
+            String dataAStr = parti.length > 5 ? parti[5].trim() : "";
+
+            LocalDate dataDa = null;
+            LocalDate dataA = null;
+            try {
+                if (!dataDaStr.isEmpty()) dataDa = parseData(dataDaStr);
+                if (!dataAStr.isEmpty()) dataA = parseData(dataAStr);
+            } catch (DateTimeParseException e) {
+                out.println("ERR|Formato data non valido (usare YYYY-MM-DD)");
+                return;
+            }
+        if (dataDa != null && dataA != null && dataDa.isAfter(dataA)) {
+            out.println("ERR|La data iniziale non puo essere successiva alla data finale");
+            return;
+        }
 
             StringBuilder sql = new StringBuilder(
                 "SELECT pr.codice_univoco, u.username, u.nome, u.cognome, f.titolo, p.data_ora_proiezione, "
@@ -998,8 +1340,8 @@ public class ServerCM {
             if (!codice.isEmpty()) sql.append("AND UPPER(pr.codice_univoco) LIKE UPPER(?) ");
             if (!nomeCognome.isEmpty()) sql.append("AND LOWER(u.nome || ' ' || u.cognome) LIKE LOWER(?) ");
             if (!titoloFilm.isEmpty()) sql.append("AND LOWER(f.titolo) LIKE LOWER(?) ");
-            if (!dataDa.isEmpty()) sql.append("AND p.data_ora_proiezione >= ? ");
-            if (!dataA.isEmpty()) sql.append("AND p.data_ora_proiezione <= ? ");
+            if (dataDa != null) sql.append("AND p.data_ora_proiezione >= ? ");
+            if (dataA != null) sql.append("AND p.data_ora_proiezione < ? ");
             sql.append("ORDER BY p.data_ora_proiezione ASC LIMIT 500");
 
             List<String> righe = new ArrayList<>();
@@ -1009,16 +1351,16 @@ public class ServerCM {
                 if (!codice.isEmpty()) ps.setString(idx++, "%" + codice + "%");
                 if (!nomeCognome.isEmpty()) ps.setString(idx++, "%" + nomeCognome + "%");
                 if (!titoloFilm.isEmpty()) ps.setString(idx++, "%" + titoloFilm + "%");
-                if (!dataDa.isEmpty()) ps.setTimestamp(idx++, Timestamp.valueOf(dataDa + " 00:00:00"));
-                if (!dataA.isEmpty()) ps.setTimestamp(idx++, Timestamp.valueOf(dataA + " 23:59:59"));
+                if (dataDa != null) ps.setTimestamp(idx++, Timestamp.valueOf(dataDa.atStartOfDay()));
+                if (dataA != null) ps.setTimestamp(idx++, Timestamp.valueOf(dataA.plusDays(1).atStartOfDay()));
 
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         righe.add(String.join(";",
-                            rs.getString("codice_univoco"),
-                            rs.getString("username"),
-                            rs.getString("nome") + " " + rs.getString("cognome"),
-                            rs.getString("titolo").replace(";", ","),
+                            sanitizzaCampo(rs.getString("codice_univoco")),
+                            sanitizzaCampo(rs.getString("username")),
+                            sanitizzaCampo(rs.getString("nome") + " " + rs.getString("cognome")),
+                            sanitizzaCampo(rs.getString("titolo")),
                             rs.getTimestamp("data_ora_proiezione").toString(),
                             String.valueOf(rs.getInt("numero_biglietti")),
                             rs.getBigDecimal("costo_unitario").toPlainString(),
@@ -1026,9 +1368,6 @@ public class ServerCM {
                         ));
                     }
                 }
-            } catch (IllegalArgumentException e) {
-                out.println("ERR|Formato data non valido (usare YYYY-MM-DD)");
-                return;
             }
 
             out.println("OK|" + righe.size());
@@ -1038,11 +1377,20 @@ public class ServerCM {
         }
 
         private void gestisciStatisticheProiezione(String[] parti, PrintWriter out) throws SQLException {
+            if (!verificaRuolo("PROIEZIONISTA", out)) {
+              return;
+          }
             if (parti.length < 2) {
                 out.println("ERR|ID proiezione mancante");
                 return;
             }
-            int idProiezione = Integer.parseInt(parti[1].trim());
+            int idProiezione;
+        try {
+            idProiezione = Integer.parseInt(parti[1].trim());
+        } catch (NumberFormatException e) {
+            out.println("ERR|ID proiezione non valido");
+            return;
+        }
             String sql = "SELECT f.titolo, p.data_ora_proiezione, p.posti_disponibili, "
                        + "COALESCE(SUM(pr.numero_biglietti), 0) AS venduti, "
                        + "COALESCE(SUM(pr.costo_totale), 0.00) AS incasso "
@@ -1058,7 +1406,7 @@ public class ServerCM {
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
                         String info = String.join(";",
-                            rs.getString("titolo").replace(";", ","),
+                            sanitizzaCampo(rs.getString("titolo")),
                             rs.getTimestamp("data_ora_proiezione").toString(),
                             String.valueOf(rs.getInt("posti_disponibili")),
                             String.valueOf(rs.getInt("venduti")),

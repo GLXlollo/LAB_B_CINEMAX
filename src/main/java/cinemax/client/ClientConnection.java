@@ -176,8 +176,23 @@ public class ClientConnection implements Closeable {
         if (parti.length < 4) {
             throw new IOException("Risposta LOGIN non valida dal server");
         }
-        Ruolo ruolo = Ruolo.valueOf(parti[1].trim().toUpperCase());
+        Ruolo ruolo;
+    try {
+        ruolo = Ruolo.valueOf(parti[1].trim().toUpperCase());
+    } catch (IllegalArgumentException e) {
+        throw new IOException("Ruolo non riconosciuto dal server: " + parti[1], e);
+    }
         return new SessioneUtente(username.trim(), ruolo, parti[2], parti[3]);
+    }
+
+    /**
+   * Termina la sessione utente corrente sul server mantenendo aperta la connessione.
+   *
+   * @throws IOException in caso di errore di comunicazione
+   * @throws ServerException se il server segnala un errore
+   */
+  public void logout() throws IOException, ServerException {
+      sendSingle("LOGOUT");
     }
 
     /**
@@ -268,9 +283,16 @@ public class ClientConnection implements Closeable {
         List<PrenotazioneClienteInfo> risultato = new ArrayList<>(righe.size());
         for (String riga : righe) {
             String[] c = riga.split(";", -1);
+        if (c.length < 6) {
+            throw new IOException("Formato dati prenotazione non valido dal server");
+        }
+        try {
             risultato.add(new PrenotazioneClienteInfo(
                 c[0], c[1], c[2], Integer.parseInt(c[3]), c[4], c[5]
             ));
+        } catch (NumberFormatException e) {
+            throw new IOException("Numero biglietti non valido dal server", e);
+        }
         }
         return risultato;
     }
@@ -370,9 +392,19 @@ public class ClientConnection implements Closeable {
      * @throws ServerException se la proiezione non esiste
      */
     public StatisticheInfo statisticheProiezione(int idProiezione) throws IOException, ServerException {
-        String[] parti = sendSingle("STATISTICHE_PROIEZIONE", String.valueOf(idProiezione));
-        String[] c = parti[1].split(";", -1);
-        return new StatisticheInfo(c[0], c[1], Integer.parseInt(c[2]), Integer.parseInt(c[3]), c[4]);
+      String[] parti = sendSingle("STATISTICHE_PROIEZIONE", String.valueOf(idProiezione));
+      if (parti.length < 2) {
+          throw new IOException("Risposta STATISTICHE_PROIEZIONE non valida dal server");
+      }
+      String[] c = parti[1].split(";", -1);
+      if (c.length < 5) {
+          throw new IOException("Formato statistiche non valido dal server");
+      }
+      try {
+          return new StatisticheInfo(c[0], c[1], Integer.parseInt(c[2]), Integer.parseInt(c[3]), c[4]);
+      } catch (NumberFormatException e) {
+          throw new IOException("Valori statistiche non validi dal server", e);
+      }
     }
 
     /**
@@ -394,9 +426,16 @@ public class ClientConnection implements Closeable {
         List<PrenotazioneBigliettaioInfo> risultato = new ArrayList<>(righe.size());
         for (String riga : righe) {
             String[] c = riga.split(";", -1);
+        if (c.length < 8) {
+            throw new IOException("Formato dati prenotazione non valido dal server");
+        }
+        try {
             risultato.add(new PrenotazioneBigliettaioInfo(
                 c[0], c[1], c[2], c[3], c[4], Integer.parseInt(c[5]), c[6], c[7]
             ));
+        } catch (NumberFormatException e) {
+            throw new IOException("Numero biglietti non valido dal server", e);
+        }
         }
         return risultato;
     }
@@ -421,21 +460,28 @@ public class ClientConnection implements Closeable {
         }
     }
 
-    private ProiezioneInfo parseProiezione(String riga) {
-        String[] c = riga.split(";", -1);
-        return new ProiezioneInfo(
-            Integer.parseInt(c[0]),
-            c[1],
-            c[2],
-            c[3],
-            Integer.parseInt(c[4]),
-            Integer.parseInt(c[5]),
-            Integer.parseInt(c[6]),
-            c[7],
-            c[8],
-            Integer.parseInt(c[9])
-        );
-    }
+    private ProiezioneInfo parseProiezione(String riga) throws IOException {
+      String[] c = riga.split(";", -1);
+      if (c.length < 10) {
+          throw new IOException("Formato dati proiezione non valido dal server");
+      }
+      try {
+          return new ProiezioneInfo(
+              Integer.parseInt(c[0]),
+              c[1],
+              c[2],
+              c[3],
+              Integer.parseInt(c[4]),
+              Integer.parseInt(c[5]),
+              Integer.parseInt(c[6]),
+              c[7],
+              c[8],
+              Integer.parseInt(c[9])
+          );
+      } catch (NumberFormatException e) {
+          throw new IOException("Valori numerici proiezione non validi dal server", e);
+      }
+  }
 
     private String[] sendSingle(String... args) throws IOException, ServerException {
         String line = sendRaw(args);
@@ -454,7 +500,15 @@ public class ClientConnection implements Closeable {
         if (header.length < 2) {
             throw new IOException("Intestazione lista mancante dal server");
         }
-        int count = Integer.parseInt(header[1].trim());
+        int count;
+    try {
+        count = Integer.parseInt(header[1].trim());
+    } catch (NumberFormatException e) {
+        throw new IOException("Numero righe non valido dal server", e);
+    }
+    if (count < 0) {
+        throw new IOException("Numero righe negativo dal server");
+    }
         List<String> rows = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             String row = in.readLine();
@@ -467,6 +521,9 @@ public class ClientConnection implements Closeable {
     }
 
     private String sendRaw(String... args) throws IOException {
+        if (in == null || out == null || socket == null || socket.isClosed()) {
+          throw new IOException("Connessione non attiva verso il server");
+        }
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < args.length; i++) {
             if (i > 0) sb.append('|');

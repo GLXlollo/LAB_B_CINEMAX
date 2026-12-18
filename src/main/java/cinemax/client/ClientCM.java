@@ -65,7 +65,12 @@ public class ClientCM {
             int port = DEFAULT_PORT;
             if (!portStr.isEmpty()) {
                 try {
-                    port = Integer.parseInt(portStr);
+                    int candidata = Integer.parseInt(portStr);
+                if (candidata >= 1 && candidata <= 65535) {
+                    port = candidata;
+                } else {
+                    System.out.println("Porta fuori intervallo (1-65535), uso default " + DEFAULT_PORT);
+                }
                 } catch (NumberFormatException e) {
                     System.out.println("Porta non valida, uso default " + DEFAULT_PORT);
                 }
@@ -166,12 +171,14 @@ public class ClientCM {
 
         try {
             List<ProiezioneInfo> proiezioni = conn.cercaProiezioni(titolo, "", "", "1");
-            LocalDateTime limiteTreMesi = LocalDateTime.now().plusMonths(3);
-            List<ProiezioneInfo> neiTreMesi = new ArrayList<>();
-            for (ProiezioneInfo p : proiezioni) {
-                if (!parseTimestampSafe(p.dataOra()).isAfter(limiteTreMesi)) {
-                    neiTreMesi.add(p);
-                }
+            LocalDateTime now = LocalDateTime.now();
+          LocalDateTime limiteTreMesi = now.plusMonths(3);
+          List<ProiezioneInfo> neiTreMesi = new ArrayList<>();
+          for (ProiezioneInfo p : proiezioni) {
+              LocalDateTime dataOra = parseTimestampSafe(p.dataOra());
+              if (dataOra.isAfter(now) && !dataOra.isAfter(limiteTreMesi)) {
+                  neiTreMesi.add(p);
+              }
             }
             System.out.println("\nProiezioni nei prossimi 3 mesi:");
             stampaListaProiezioni(neiTreMesi);
@@ -201,7 +208,7 @@ public class ClientCM {
                 case "2" -> mostraTuttePrenotazioniCliente(sessione);
                 case "3" -> gestisciPrenotazioniAttiveCliente(sessione);
                 case "0" -> {
-                    System.out.println("Logout effettuato.");
+                    eseguiLogout();
                     logged = false;
                 }
                 default -> System.out.println("Scelta non valida.");
@@ -225,7 +232,7 @@ public class ClientCM {
                 case "2" -> gestisciProiezioniPianificate();
                 case "3" -> visualizzaProiezioniStoriche();
                 case "0" -> {
-                    System.out.println("Logout effettuato.");
+                    eseguiLogout();
                     logged = false;
                 }
                 default -> System.out.println("Scelta non valida.");
@@ -247,12 +254,23 @@ public class ClientCM {
                 case "1" -> visualizzaPrenotazioniOdierne();
                 case "2" -> cercaPrenotazioniBigliettaio();
                 case "0" -> {
-                    System.out.println("Logout effettuato.");
+                    eseguiLogout();
                     logged = false;
                 }
                 default -> System.out.println("Scelta non valida.");
             }
         }
+    }
+
+    private void eseguiLogout() {
+      try {
+          conn.logout();
+          System.out.println("Logout effettuato.");
+      } catch (ServerException e) {
+          System.out.println("Avviso logout: " + e.getMessage());
+      } catch (IOException e) {
+          System.err.println("Errore di rete durante il logout: " + e.getMessage());
+      }
     }
 
     private void eseguiRicercaProiezioni(SessioneUtente sessione) {
@@ -352,6 +370,10 @@ public class ClientCM {
             if ("M".equals(azione)) {
                 System.out.print("Codice prenotazione da modificare: ");
                 String codice = scanner.nextLine().trim().toUpperCase();
+                if (codice.isEmpty()) {
+                  System.out.println("Codice prenotazione non valido.");
+                  return;
+                }
                 System.out.print("Cerca nuova proiezione per titolo (invio per tutte le future): ");
                 String titolo = scanner.nextLine().trim();
                 List<ProiezioneInfo> future = conn.cercaProiezioni(titolo, "", "", "1");
@@ -368,8 +390,14 @@ public class ClientCM {
             } else if ("C".equals(azione)) {
                 System.out.print("Codice prenotazione da cancellare: ");
                 String codice = scanner.nextLine().trim().toUpperCase();
+                if (codice.isEmpty()) {
+                  System.out.println("Codice prenotazione non valido.");
+                  return;
+                }
                 String msg = conn.cancellaPrenotazione(sessione.username(), codice);
                 System.out.println("OK: " + msg);
+            } else if (!azione.isEmpty()) {
+              System.out.println("Azione non riconosciuta.");
             }
         } catch (ServerException e) {
             System.out.println("Operazione non riuscita: " + e.getMessage());
@@ -626,7 +654,12 @@ public class ClientCM {
             return null;
         }
         try {
-            return Double.parseDouble(val);
+            double valore = Double.parseDouble(val);
+        if (!Double.isFinite(valore)) {
+            System.out.println("Valore numerico non valido.");
+            return null;
+        }
+        return valore;
         } catch (NumberFormatException e) {
             System.out.println("Valore numerico non valido.");
             return null;
