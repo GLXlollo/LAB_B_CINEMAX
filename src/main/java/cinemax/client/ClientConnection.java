@@ -2,7 +2,6 @@
 Costantini Marco , 762497 , VA
 Colombo Davide , 760761 , VA
 Bonza Lorenzo , 760667 , VA
-Piloni Luca , 762374 , VA
 */
 package cinemax.client;
 
@@ -215,19 +214,24 @@ public class ClientConnection implements Closeable {
     }
 
     /**
-     * Cerca proiezioni per titolo, genere, data singola e filtro temporale.
+     * Cerca proiezioni per titolo, genere, intervallo di date, fascia di prezzo e filtro temporale.
      *
      * @param titolo filtro parziale sul titolo (vuoto per ignorare)
      * @param genere filtro parziale sul genere (vuoto per ignorare)
-     * @param data data esatta {@code YYYY-MM-DD} (vuota per ignorare)
+     * @param dataDa data minima {@code YYYY-MM-DD} (vuota per ignorare)
+     * @param dataA data massima {@code YYYY-MM-DD} (vuota per ignorare)
+     * @param prezzoMin prezzo minimo del biglietto (vuoto per ignorare)
+     * @param prezzoMax prezzo massimo del biglietto (vuoto per ignorare)
      * @param tempoFiltro {@code "1"} solo future, {@code "2"} solo passate, {@code "0"} tutte
      * @return elenco delle proiezioni trovate
      * @throws IOException in caso di errore di comunicazione
      * @throws ServerException se il server segnala parametri non validi
      */
-    public List<ProiezioneInfo> cercaProiezioni(String titolo, String genere, String data, String tempoFiltro)
+    public List<ProiezioneInfo> cercaProiezioni(String titolo, String genere, String dataDa, String dataA,
+                                                String prezzoMin, String prezzoMax, String tempoFiltro)
             throws IOException, ServerException {
-        List<String> righe = sendList("CERCA_PROIEZIONI", titolo, genere, data, tempoFiltro);
+        List<String> righe = sendList("CERCA_PROIEZIONI", titolo, genere, dataDa, dataA,
+                prezzoMin, prezzoMax, tempoFiltro);
         List<ProiezioneInfo> risultato = new ArrayList<>(righe.size());
         for (String riga : righe) {
             risultato.add(parseProiezione(riga));

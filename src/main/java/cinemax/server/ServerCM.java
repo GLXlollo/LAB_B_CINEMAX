@@ -2,7 +2,6 @@
 Costantini Marco , 762497 , VA
 Colombo Davide , 760761 , VA
 Bonza Lorenzo , 760667 , VA
-Piloni Luca , 762374 , VA
 */
 package cinemax.server;
 
@@ -424,17 +423,44 @@ public class ServerCM {
         private void gestisciCercaProiezioni(String[] parti, PrintWriter out) throws SQLException {
             String titolo = parti.length > 1 ? parti[1].trim() : "";
             String genere = parti.length > 2 ? parti[2].trim() : "";
-            String data = parti.length > 3 ? parti[3].trim() : "";
-            String tempoFiltro = parti.length > 4 ? parti[4].trim() : "";
-            LocalDate dataFiltro = null;
-          if (!data.isEmpty()) {
-              try {
-                  dataFiltro = parseData(data);
-              } catch (DateTimeParseException e) {
-                  out.println("ERR|Formato data non valido (usare YYYY-MM-DD)");
-                  return;
-              }
-          }
+            String dataDaStr = parti.length > 3 ? parti[3].trim() : "";
+            String dataAStr = parti.length > 4 ? parti[4].trim() : "";
+            String prezzoMinStr = parti.length > 5 ? parti[5].trim() : "";
+            String prezzoMaxStr = parti.length > 6 ? parti[6].trim() : "";
+            String tempoFiltro = parti.length > 7 ? parti[7].trim() : "";
+
+            LocalDate dataDa = null;
+            LocalDate dataA = null;
+            try {
+                if (!dataDaStr.isEmpty()) dataDa = parseData(dataDaStr);
+                if (!dataAStr.isEmpty()) dataA = parseData(dataAStr);
+            } catch (DateTimeParseException e) {
+                out.println("ERR|Formato data non valido (usare YYYY-MM-DD)");
+                return;
+            }
+            if (dataDa != null && dataA != null && dataDa.isAfter(dataA)) {
+                out.println("ERR|La data iniziale non puo essere successiva alla data finale");
+                return;
+            }
+
+            Double prezzoMin = null;
+            Double prezzoMax = null;
+            try {
+                if (!prezzoMinStr.isEmpty()) prezzoMin = Double.parseDouble(prezzoMinStr.replace(",", "."));
+                if (!prezzoMaxStr.isEmpty()) prezzoMax = Double.parseDouble(prezzoMaxStr.replace(",", "."));
+            } catch (NumberFormatException e) {
+                out.println("ERR|Prezzo non valido (inserire un valore numerico)");
+                return;
+            }
+            if ((prezzoMin != null && (!Double.isFinite(prezzoMin) || prezzoMin < 0 || prezzoMin > MAX_PREZZO))
+                    || (prezzoMax != null && (!Double.isFinite(prezzoMax) || prezzoMax < 0 || prezzoMax > MAX_PREZZO))) {
+                out.println("ERR|Il prezzo deve essere compreso tra 0 e " + MAX_PREZZO);
+                return;
+            }
+            if (prezzoMin != null && prezzoMax != null && prezzoMin > prezzoMax) {
+                out.println("ERR|Il prezzo minimo non puo essere maggiore del prezzo massimo");
+                return;
+            }
 
             StringBuilder sql = new StringBuilder(
                 "SELECT p.id_proiezione, f.titolo, f.genere, f.regista, f.anno, f.durata_minuti, f.eta_minima, " +
@@ -444,7 +470,10 @@ public class ServerCM {
 
             if (!titolo.isEmpty()) sql.append("AND LOWER(f.titolo) LIKE LOWER(?) ");
             if (!genere.isEmpty()) sql.append("AND LOWER(f.genere) LIKE LOWER(?) ");
-            if (dataFiltro != null) sql.append("AND DATE(p.data_ora_proiezione) = ? ");
+            if (dataDa != null) sql.append("AND p.data_ora_proiezione >= ? ");
+            if (dataA != null) sql.append("AND p.data_ora_proiezione < ? ");
+            if (prezzoMin != null) sql.append("AND p.prezzo_biglietto >= ? ");
+            if (prezzoMax != null) sql.append("AND p.prezzo_biglietto <= ? ");
             if ("1".equals(tempoFiltro)) {
                 sql.append("AND p.data_ora_proiezione >= CURRENT_TIMESTAMP ");
             } else if ("2".equals(tempoFiltro)) {
@@ -461,7 +490,10 @@ public class ServerCM {
                 int idx = 1;
                 if (!titolo.isEmpty()) ps.setString(idx++, "%" + titolo + "%");
                 if (!genere.isEmpty()) ps.setString(idx++, "%" + genere + "%");
-                if (dataFiltro != null) ps.setDate(idx++, Date.valueOf(dataFiltro));
+                if (dataDa != null) ps.setTimestamp(idx++, Timestamp.valueOf(dataDa.atStartOfDay()));
+                if (dataA != null) ps.setTimestamp(idx++, Timestamp.valueOf(dataA.plusDays(1).atStartOfDay()));
+                if (prezzoMin != null) ps.setDouble(idx++, prezzoMin);
+                if (prezzoMax != null) ps.setDouble(idx++, prezzoMax);
 
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {

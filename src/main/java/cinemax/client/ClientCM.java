@@ -2,8 +2,8 @@
 Costantini Marco , 762497 , VA
 Colombo Davide , 760761 , VA
 Bonza Lorenzo , 760667 , VA
-Piloni Luca , 762374 , VA
 */
+
 package cinemax.client;
 
 import cinemax.client.ClientConnection.PrenotazioneBigliettaioInfo;
@@ -170,7 +170,7 @@ public class ClientCM {
         String titolo = scanner.nextLine().trim();
 
         try {
-            List<ProiezioneInfo> proiezioni = conn.cercaProiezioni(titolo, "", "", "1");
+            List<ProiezioneInfo> proiezioni = conn.cercaProiezioni(titolo, "", "", "", "", "", "1");
             LocalDateTime now = LocalDateTime.now();
           LocalDateTime limiteTreMesi = now.plusMonths(3);
           List<ProiezioneInfo> neiTreMesi = new ArrayList<>();
@@ -279,14 +279,20 @@ public class ClientCM {
         String titolo = scanner.nextLine().trim();
         System.out.print("Genere / tipologia: ");
         String genere = scanner.nextLine().trim();
-        System.out.print("Data (YYYY-MM-DD): ");
-        String data = scanner.nextLine().trim();
+        System.out.print("Data da (YYYY-MM-DD): ");
+        String dataDa = scanner.nextLine().trim();
+        System.out.print("Data a (YYYY-MM-DD): ");
+        String dataA = scanner.nextLine().trim();
+        System.out.print("Prezzo minimo (EUR): ");
+        String prezzoMin = scanner.nextLine().trim();
+        System.out.print("Prezzo massimo (EUR): ");
+        String prezzoMax = scanner.nextLine().trim();
         System.out.print("Solo proiezioni future? (S/n): ");
         String futureAns = scanner.nextLine().trim();
         String tempoFiltro = "n".equalsIgnoreCase(futureAns) ? "0" : "1";
 
         try {
-            List<ProiezioneInfo> proiezioni = conn.cercaProiezioni(titolo, genere, data, tempoFiltro);
+            List<ProiezioneInfo> proiezioni = conn.cercaProiezioni(titolo, genere, dataDa, dataA, prezzoMin, prezzoMax, tempoFiltro);
             stampaListaProiezioni(proiezioni);
             if (!proiezioni.isEmpty()) {
                 selezionaEDettaglioProiezione(sessione);
@@ -376,7 +382,7 @@ public class ClientCM {
                 }
                 System.out.print("Cerca nuova proiezione per titolo (invio per tutte le future): ");
                 String titolo = scanner.nextLine().trim();
-                List<ProiezioneInfo> future = conn.cercaProiezioni(titolo, "", "", "1");
+                List<ProiezioneInfo> future = conn.cercaProiezioni(titolo, "", "", "", "", "", "1");
                 stampaListaProiezioni(future);
                 if (future.isEmpty()) {
                     return;
@@ -439,7 +445,7 @@ public class ClientCM {
         try {
             System.out.print("Filtra per titolo (invio per tutte le proiezioni future): ");
             String titolo = scanner.nextLine().trim();
-            List<ProiezioneInfo> future = conn.cercaProiezioni(titolo, "", "", "1");
+            List<ProiezioneInfo> future = conn.cercaProiezioni(titolo, "", "", "", "", "", "1");
             System.out.println("\n--- PROIEZIONI PIANIFICATE (FUTURE) ---");
             stampaListaProiezioni(future);
             if (future.isEmpty()) {
@@ -479,7 +485,7 @@ public class ClientCM {
         try {
             System.out.print("Filtra per titolo (invio per tutte le proiezioni storiche): ");
             String titolo = scanner.nextLine().trim();
-            List<ProiezioneInfo> passate = conn.cercaProiezioni(titolo, "", "", "2");
+            List<ProiezioneInfo> passate = conn.cercaProiezioni(titolo, "", "", "", "", "", "2");
             System.out.println("\n--- PROIEZIONI STORICHE (PASSATE) ---");
             stampaListaProiezioni(passate);
             if (passate.isEmpty()) {
