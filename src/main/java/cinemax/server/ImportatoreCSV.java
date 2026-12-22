@@ -24,7 +24,11 @@ import java.util.Scanner;
  * nelle tabelle normalizzate film e proiezioni di PostgreSQL.
  */
 public class ImportatoreCSV {
-
+/**
+ * Avvia l'importazione di film e proiezioni da {@code proiezioni.csv} nel database {@code dbCM}.
+ *
+ * @param args argomenti da riga di comando (non utilizzati)
+ */
     public static void main(String[] args) {
         Scanner scanner = new Scanner(System.in);
         System.out.print("Host DB (scrivi localhost): ");

@@ -12,5 +12,10 @@ package cinemax.model;
  * ai menu e alle funzionalità dell'applicazione.
  */
 public enum Ruolo {
-    CLIENTE, PROIEZIONISTA, BIGLIETTAIO
+    /** Utente registrato che consulta il palinsesto e gestisce le proprie prenotazioni. */
+    CLIENTE,
+    /** Operatore che gestisce le proiezioni e visualizza le statistiche. */
+    PROIEZIONISTA,
+    /** Operatore di cassa che consulta e verifica le prenotazioni dei clienti. */
+    BIGLIETTAIO
 }

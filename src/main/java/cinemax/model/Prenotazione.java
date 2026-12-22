@@ -46,16 +46,16 @@ public class Prenotazione implements Serializable {
     }
 
     /**
-     * Costruttore per caricare una prenotazione dal file CSV.
-     * Utilizza i dati completi gia salvati, senza generare un nuovo codice univoco.
-     * @param codiceUnivoco il codice univoco della prenotazione (da file)
-     * @param usernameCliente lo username del cliente
-     * @param titoloFilm il titolo del film
-     * @param dataOraProiezione la data e l'ora della proiezione
-     * @param numeroBiglietti il numero di biglietti
-     * @param costoUnitario il prezzo unitario del biglietto
-     * @param costoTotale il costo totale della prenotazione
-     */
+ * Costruttore per ricostruire una prenotazione già esistente (ad esempio letta dal database).
+ * Utilizza i dati completi già salvati, senza generare un nuovo codice univoco.
+ * @param codiceUnivoco il codice univoco della prenotazione
+ * @param usernameCliente lo username del cliente
+ * @param titoloFilm il titolo del film
+ * @param dataOraProiezione la data e l'ora della proiezione
+ * @param numeroBiglietti il numero di biglietti
+ * @param costoUnitario il prezzo unitario del biglietto
+ * @param costoTotale il costo totale della prenotazione
+ */
     public Prenotazione(String codiceUnivoco, String usernameCliente, String titoloFilm, 
                         String dataOraProiezione, int numeroBiglietti, double costoUnitario, double costoTotale) {
         this.codiceUnivoco = codiceUnivoco;

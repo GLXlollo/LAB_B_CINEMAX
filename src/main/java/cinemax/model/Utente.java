@@ -14,8 +14,8 @@ import java.io.Serializable;
  * Memorizza le informazioni personali, le credenziali di accesso (in formato sicuro)
  * e il ruolo aziendale o cliente assegnato.
  * <p>
- * La classe implementa {@link Serializable} per consentire il salvataggio 
- * e la lettura degli oggetti da file.
+ * La classe implementa {@link Serializable} per consentire l'eventuale serializzazione
+ * degli oggetti.
  * </p>
  */
 public class Utente implements Serializable {

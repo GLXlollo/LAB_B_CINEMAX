@@ -73,7 +73,6 @@ import javax.swing.table.DefaultTableModel;
  * @author Costantini Marco
  * @author Colombo Davide
  * @author Bonza Lorenzo
- * @author Piloni Luca
  */
 public class ClientGUI extends JFrame {
 
