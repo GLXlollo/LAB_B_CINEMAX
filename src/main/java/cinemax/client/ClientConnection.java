@@ -14,6 +14,11 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -28,6 +33,11 @@ public class ClientConnection implements Closeable {
     private Socket socket;
     private BufferedReader in;
     private PrintWriter out;
+    private boolean ultimaListaTroncata;
+    private boolean dataNascitaPresente;
+    private static final DateTimeFormatter SERVER_TIME_FMT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private volatile Duration offsetOrologioServer = Duration.ZERO;
 
     /**
      * Eccezione applicativa generata quando il server risponde con {@code ERR|...}.
@@ -176,37 +186,51 @@ public class ClientConnection implements Closeable {
             throw new IOException("Risposta LOGIN non valida dal server");
         }
         Ruolo ruolo;
-    try {
-        ruolo = Ruolo.valueOf(parti[1].trim().toUpperCase());
-    } catch (IllegalArgumentException e) {
-        throw new IOException("Ruolo non riconosciuto dal server: " + parti[1], e);
-    }
+        try {
+            ruolo = Ruolo.valueOf(parti[1].trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Ruolo non riconosciuto dal server: " + parti[1], e);
+        }
+        dataNascitaPresente = parti.length > 4 && "1".equals(parti[4].trim());
         return new SessioneUtente(username.trim(), ruolo, parti[2], parti[3]);
     }
 
     /**
-   * Termina la sessione utente corrente sul server mantenendo aperta la connessione.
-   *
-   * @throws IOException in caso di errore di comunicazione
-   * @throws ServerException se il server segnala un errore
-   */
-  public void logout() throws IOException, ServerException {
-      sendSingle("LOGOUT");
+     * Indica se l'utente autenticato dispone già di una data di nascita salvata.
+     *
+     * @return {@code true} se la data di nascita è presente in database
+     */
+    public boolean isDataNascitaPresente() {
+        return dataNascitaPresente;
     }
 
     /**
-     * Registra un nuovo account cliente.
+     * Imposta la data di nascita del cliente corrente se non ancora registrata.
      *
-     * @param username username desiderato
-     * @param nome nome
-     * @param cognome cognome
-     * @param password password in chiaro
-     * @param dataNascita data di nascita {@code YYYY-MM-DD} oppure stringa vuota
-     * @param domicilio luogo di domicilio
+     * @param username username del cliente autenticato
+     * @param dataNascita data nel formato {@code YYYY-MM-DD}
      * @return messaggio di conferma del server
      * @throws IOException in caso di errore di comunicazione
-     * @throws ServerException se la registrazione fallisce
+     * @throws ServerException se la data non è valida o è già presente
      */
+    public String impostaDataNascita(String username, String dataNascita)
+            throws IOException, ServerException {
+        String[] parti = sendSingle("IMPOSTA_DATA_NASCITA", username, dataNascita);
+        dataNascitaPresente = true;
+        return parti.length > 1 ? parti[1] : "Data di nascita salvata";
+    }
+
+    /**
+     * Termina la sessione utente corrente sul server mantenendo aperta la connessione.
+     *
+     * @throws IOException in caso di errore di comunicazione
+     * @throws ServerException se il server segnala un errore
+     */
+    public void logout() throws IOException, ServerException {
+        sendSingle("LOGOUT");
+        dataNascitaPresente = false;
+    }
+
     public String registraCliente(String username, String nome, String cognome, String password,
                                   String dataNascita, String domicilio) throws IOException, ServerException {
         String[] parti = sendSingle("REGISTER", username, nome, cognome, password, dataNascita, domicilio);
@@ -347,14 +371,37 @@ public class ClientConnection implements Closeable {
      * @param prezzo costo del biglietto
      * @return messaggio di conferma
      * @throws IOException in caso di errore di comunicazione
-     * @throws ServerException se c'e sovrapposizione o errore nei dati
+     * @throws ServerException se c'è sovrapposizione, conflitto metadati o errore nei dati
      */
     public String aggiungiProiezione(String titolo, String genere, String regista, int anno,
-                                     int durata, int etaMinima, String dataOra, double prezzo)
+            int durata, int etaMinima, String dataOra, double prezzo)
+            throws IOException, ServerException {
+        return aggiungiProiezione(titolo, genere, regista, anno, durata, etaMinima, dataOra, prezzo, false);
+    }
+
+    /**
+     * Aggiunge un film (se nuovo) e la relativa proiezione in palinsesto, specificando
+     * se confermare il riutilizzo dei metadati già salvati in caso di titolo esistente.
+     *
+     * @param titolo titolo del film
+     * @param genere genere
+     * @param regista regista
+     * @param anno anno di uscita
+     * @param durata durata in minuti
+     * @param etaMinima eta minima richiesta
+     * @param dataOra data e ora ({@code YYYY-MM-DD HH:MM:SS} o {@code YYYY-MM-DD HH:MM})
+     * @param prezzo costo del biglietto
+     * @param confermaMetadatiEsistenti {@code true} per confermare l'uso dei metadati già in catalogo
+     * @return messaggio di conferma
+     * @throws IOException in caso di errore di comunicazione
+     * @throws ServerException se c'è sovrapposizione, conflitto metadati o errore nei dati
+     */
+    public String aggiungiProiezione(String titolo, String genere, String regista, int anno,
+            int durata, int etaMinima, String dataOra, double prezzo, boolean confermaMetadatiEsistenti)
             throws IOException, ServerException {
         String[] parti = sendSingle("AGGIUNGI_PROIEZIONE", titolo, genere, regista,
                 String.valueOf(anno), String.valueOf(durata), String.valueOf(etaMinima),
-                dataOra, String.valueOf(prezzo));
+                dataOra, String.valueOf(prezzo), confermaMetadatiEsistenti ? "1" : "0");
         return parti.length > 1 ? parti[1] : "Proiezione inserita";
     }
 
@@ -444,6 +491,28 @@ public class ClientConnection implements Closeable {
         return risultato;
     }
 
+    public LocalDateTime orarioServer() throws IOException, ServerException {
+        String[] parti = sendSingle("ORARIO_SERVER");
+        if (parti.length < 2) {
+            throw new IOException("Risposta ORARIO_SERVER non valida dal server");
+        }
+        try {
+            LocalDateTime serverNow = LocalDateTime.parse(parti[1].trim(), SERVER_TIME_FMT);
+            offsetOrologioServer = Duration.between(LocalDateTime.now(), serverNow);
+            return serverNow;
+        } catch (DateTimeParseException e) {
+            throw new IOException("Formato data/ora server non valido: " + parti[1], e);
+        }
+    }
+
+    public LocalDateTime nowServer() {
+        return LocalDateTime.now().plus(offsetOrologioServer);
+    }
+
+    public LocalDate todayServer() {
+        return nowServer().toLocalDate();
+    }
+
     /**
      * Invia il comando di chiusura ordinata al server.
      */
@@ -499,20 +568,32 @@ public class ClientConnection implements Closeable {
         return parti;
     }
 
+    /**
+     * Indica se l'ultima ricerca a elenco ha superato il limite massimo di risultati
+     * restituiti dal server.
+     *
+     * @return {@code true} se esistono altri risultati oltre quelli restituiti
+     */
+    public boolean isUltimaListaTroncata() {
+        return ultimaListaTroncata;
+    }
+
     private List<String> sendList(String... args) throws IOException, ServerException {
+        ultimaListaTroncata = false;
         String[] header = sendSingle(args);
         if (header.length < 2) {
             throw new IOException("Intestazione lista mancante dal server");
         }
         int count;
-    try {
-        count = Integer.parseInt(header[1].trim());
-    } catch (NumberFormatException e) {
-        throw new IOException("Numero righe non valido dal server", e);
-    }
-    if (count < 0) {
-        throw new IOException("Numero righe negativo dal server");
-    }
+        try {
+            count = Integer.parseInt(header[1].trim());
+        } catch (NumberFormatException e) {
+            throw new IOException("Numero righe non valido dal server", e);
+        }
+        if (count < 0) {
+            throw new IOException("Numero righe negativo dal server");
+        }
+        ultimaListaTroncata = header.length > 2 && "TRONCATO".equalsIgnoreCase(header[2].trim());
         List<String> rows = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             String row = in.readLine();
@@ -524,14 +605,18 @@ public class ClientConnection implements Closeable {
         return rows;
     }
 
-    private String sendRaw(String... args) throws IOException {
+    private String sendRaw(String... args) throws IOException, ServerException {
         if (in == null || out == null || socket == null || socket.isClosed()) {
-          throw new IOException("Connessione non attiva verso il server");
+            throw new IOException("Connessione non attiva verso il server");
         }
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < args.length; i++) {
             if (i > 0) sb.append('|');
-            String val = args[i] == null ? "" : args[i].replace("|", "/").replace("\n", " ").replace("\r", " ");
+            String val = args[i] == null ? "" : args[i];
+            if (val.indexOf('|') >= 0 || val.indexOf('\n') >= 0 || val.indexOf('\r') >= 0) {
+                throw new ServerException(
+                        "I dati inseriti non possono contenere il carattere '|' né interruzioni di riga.");
+            }
             sb.append(val);
         }
         out.println(sb.toString());

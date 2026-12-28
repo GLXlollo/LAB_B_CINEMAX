@@ -149,8 +149,16 @@ public class ClientCM {
         String cognome = scanner.nextLine().trim();
         System.out.print("Password*: ");
         String password = scanner.nextLine();
+        System.out.println("Nota: senza data di nascita non potrai prenotare film con età minima > 0 finché non la aggiungerai dal menu Cliente.");
         System.out.print("Data di nascita (YYYY-MM-DD, invio per omettere): ");
         String dataNascita = scanner.nextLine().trim();
+        if (dataNascita.isEmpty()) {
+            System.out.print("Continuare senza data di nascita? (s/N): ");
+            if (!"s".equalsIgnoreCase(scanner.nextLine().trim())) {
+                System.out.println("Registrazione annullata.");
+                return;
+            }
+        }
         System.out.print("Luogo di domicilio*: ");
         String domicilio = scanner.nextLine().trim();
 
@@ -170,8 +178,8 @@ public class ClientCM {
         String titolo = scanner.nextLine().trim();
 
         try {
+            LocalDateTime now = conn.orarioServer();
             List<ProiezioneInfo> proiezioni = conn.cercaProiezioni(titolo, "", "", "", "", "", "1");
-            LocalDateTime now = LocalDateTime.now();
           LocalDateTime limiteTreMesi = now.plusMonths(3);
           List<ProiezioneInfo> neiTreMesi = new ArrayList<>();
           for (ProiezioneInfo p : proiezioni) {
@@ -199,6 +207,9 @@ public class ClientCM {
             System.out.println("1. Cerca proiezioni, visualizza dettagli e prenota");
             System.out.println("2. Visualizza tutte le mie prenotazioni");
             System.out.println("3. Gestisci prenotazioni attive (modifica data / cancella)");
+            if (!conn.isDataNascitaPresente()) {
+                System.out.println("4. Imposta data di nascita (mancante)");
+            }
             System.out.println("0. Logout");
             System.out.print("Scelta: ");
             String scelta = scanner.nextLine().trim();
@@ -207,12 +218,37 @@ public class ClientCM {
                 case "1" -> eseguiRicercaProiezioni(sessione);
                 case "2" -> mostraTuttePrenotazioniCliente(sessione);
                 case "3" -> gestisciPrenotazioniAttiveCliente(sessione);
+                case "4" -> {
+                    if (!conn.isDataNascitaPresente()) {
+                        impostaDataNascitaCliente(sessione);
+                    } else {
+                        System.out.println("Scelta non valida.");
+                    }
+                }
                 case "0" -> {
                     eseguiLogout();
                     logged = false;
                 }
                 default -> System.out.println("Scelta non valida.");
             }
+        }
+    }
+
+    private void impostaDataNascitaCliente(SessioneUtente sessione) {
+        System.out.println("\n--- IMPOSTA DATA DI NASCITA ---");
+        System.out.println("Nota: una volta salvata non potrà essere modificata.");
+        System.out.print("Data di nascita (YYYY-MM-DD, invio per annullare): ");
+        String data = scanner.nextLine().trim();
+        if (data.isEmpty()) {
+            return;
+        }
+        try {
+            String msg = conn.impostaDataNascita(sessione.username(), data);
+            System.out.println("OK: " + msg);
+        } catch (ServerException e) {
+            System.out.println("Operazione non riuscita: " + e.getMessage());
+        } catch (IOException e) {
+            System.err.println("Errore di rete: " + e.getMessage());
         }
     }
 
@@ -356,8 +392,8 @@ public class ClientCM {
 
     private void gestisciPrenotazioniAttiveCliente(SessioneUtente sessione) {
         try {
+            LocalDateTime now = conn.orarioServer();
             List<PrenotazioneClienteInfo> tutte = conn.miePrenotazioni(sessione.username());
-            LocalDateTime now = LocalDateTime.now();
             List<PrenotazioneClienteInfo> attive = new ArrayList<>();
             for (PrenotazioneClienteInfo pr : tutte) {
                 if (parseTimestampSafe(pr.dataOraProiezione()).isAfter(now)) {
@@ -377,12 +413,36 @@ public class ClientCM {
                 System.out.print("Codice prenotazione da modificare: ");
                 String codice = scanner.nextLine().trim().toUpperCase();
                 if (codice.isEmpty()) {
-                  System.out.println("Codice prenotazione non valido.");
-                  return;
+                    System.out.println("Codice prenotazione non valido.");
+                    return;
                 }
-                System.out.print("Cerca nuova proiezione per titolo (invio per tutte le future): ");
-                String titolo = scanner.nextLine().trim();
-                List<ProiezioneInfo> future = conn.cercaProiezioni(titolo, "", "", "", "", "", "1");
+                PrenotazioneClienteInfo sel = null;
+                for (PrenotazioneClienteInfo pr : attive) {
+                    if (pr.codiceUnivoco().equalsIgnoreCase(codice)) {
+                        sel = pr;
+                        break;
+                    }
+                }
+                if (sel == null) {
+                    System.out.println("Codice non presente tra le prenotazioni attive.");
+                    return;
+                }
+
+                List<ProiezioneInfo> trovate = conn.cercaProiezioni(sel.titoloFilm(), "", "", "", "", "", "1");
+                List<ProiezioneInfo> future = new ArrayList<>();
+                LocalDateTime dtAttuale = parseTimestampSafe(sel.dataOraProiezione());
+                LocalDateTime adesso = conn.orarioServer();
+                for (ProiezioneInfo p : trovate) {
+                    LocalDateTime dtNuova = parseTimestampSafe(p.dataOra());
+                    boolean stessaData = !dtNuova.equals(LocalDateTime.MIN) && dtNuova.equals(dtAttuale);
+                    if (p.titolo().equalsIgnoreCase(sel.titoloFilm())
+                            && !stessaData
+                            && dtNuova.isAfter(adesso)
+                            && p.postiDisponibili() >= sel.numeroBiglietti()) {
+                        future.add(p);
+                    }
+                }
+                System.out.println("\nDate alternative disponibili per '" + sel.titoloFilm() + "':");
                 stampaListaProiezioni(future);
                 if (future.isEmpty()) {
                     return;
@@ -391,19 +451,73 @@ public class ClientCM {
                 if (nuovoId == null) {
                     return;
                 }
-                String[] res = conn.modificaPrenotazione(sessione.username(), codice, nuovoId);
+                ProiezioneInfo scelta = null;
+                for (ProiezioneInfo p : future) {
+                    if (p.idProiezione() == nuovoId) {
+                        scelta = p;
+                        break;
+                    }
+                }
+                if (scelta == null) {
+                    System.out.println("ID non presente tra le alternative disponibili per questo film.");
+                    return;
+                }
+
+                java.math.BigDecimal vecchioUnitario = new java.math.BigDecimal(sel.costoUnitario())
+                        .setScale(2, java.math.RoundingMode.HALF_UP);
+                java.math.BigDecimal nuovoUnitario = new java.math.BigDecimal(scelta.prezzoBiglietto())
+                        .setScale(2, java.math.RoundingMode.HALF_UP);
+                java.math.BigDecimal vecchioTotale = new java.math.BigDecimal(sel.costoTotale())
+                        .setScale(2, java.math.RoundingMode.HALF_UP);
+                java.math.BigDecimal nuovoTotale = nuovoUnitario
+                        .multiply(java.math.BigDecimal.valueOf(sel.numeroBiglietti()))
+                        .setScale(2, java.math.RoundingMode.HALF_UP);
+                if (nuovoUnitario.compareTo(vecchioUnitario) != 0 || nuovoTotale.compareTo(vecchioTotale) != 0) {
+                    System.out.println("Attenzione: il prezzo cambia da EUR " + vecchioUnitario.toPlainString()
+                            + " a EUR " + nuovoUnitario.toPlainString()
+                            + " (totale da EUR " + vecchioTotale.toPlainString()
+                            + " a EUR " + nuovoTotale.toPlainString() + ").");
+                }
+                String dataScelta = scelta.dataOra().length() > 19
+                        ? scelta.dataOra().substring(0, 19) : scelta.dataOra();
+                System.out.print("Confermare lo spostamento della prenotazione " + sel.codiceUnivoco()
+                        + " al " + dataScelta + "? (s/N): ");
+                if (!"s".equalsIgnoreCase(scanner.nextLine().trim())) {
+                    System.out.println("Operazione annullata.");
+                    return;
+                }
+                String[] res = conn.modificaPrenotazione(sessione.username(), sel.codiceUnivoco(), nuovoId);
                 System.out.println("Prenotazione " + res[0] + " aggiornata! Nuovo totale: EUR " + res[1]);
             } else if ("C".equals(azione)) {
                 System.out.print("Codice prenotazione da cancellare: ");
                 String codice = scanner.nextLine().trim().toUpperCase();
                 if (codice.isEmpty()) {
-                  System.out.println("Codice prenotazione non valido.");
-                  return;
+                    System.out.println("Codice prenotazione non valido.");
+                    return;
                 }
-                String msg = conn.cancellaPrenotazione(sessione.username(), codice);
+                PrenotazioneClienteInfo sel = null;
+                for (PrenotazioneClienteInfo pr : attive) {
+                    if (pr.codiceUnivoco().equalsIgnoreCase(codice)) {
+                        sel = pr;
+                        break;
+                    }
+                }
+                if (sel == null) {
+                    System.out.println("Codice non presente tra le prenotazioni attive.");
+                    return;
+                }
+                String dataAttuale = sel.dataOraProiezione().length() > 19
+                        ? sel.dataOraProiezione().substring(0, 19) : sel.dataOraProiezione();
+                System.out.print("Confermare la cancellazione della prenotazione " + sel.codiceUnivoco()
+                        + " per '" + sel.titoloFilm() + "' (" + dataAttuale + ")? (s/N): ");
+                if (!"s".equalsIgnoreCase(scanner.nextLine().trim())) {
+                    System.out.println("Operazione annullata.");
+                    return;
+                }
+                String msg = conn.cancellaPrenotazione(sessione.username(), sel.codiceUnivoco());
                 System.out.println("OK: " + msg);
             } else if (!azione.isEmpty()) {
-              System.out.println("Azione non riconosciuta.");
+                System.out.println("Azione non riconosciuta.");
             }
         } catch (ServerException e) {
             System.out.println("Operazione non riuscita: " + e.getMessage());
@@ -416,26 +530,107 @@ public class ClientCM {
         System.out.println("\n--- INSERISCI NUOVA PROIEZIONE ---");
         System.out.print("Titolo film: ");
         String titolo = scanner.nextLine().trim();
-        System.out.print("Genere: ");
-        String genere = scanner.nextLine().trim();
-        System.out.print("Regista: ");
-        String regista = scanner.nextLine().trim();
-        Integer anno = leggiInteroOpzionale("Anno di uscita: ");
-        Integer durata = leggiInteroOpzionale("Durata (minuti): ");
-        Integer etaMinima = leggiInteroOpzionale("Eta minima (0 se per tutti): ");
-        System.out.print("Data e ora proiezione (YYYY-MM-DD HH:MM): ");
-        String dataOra = scanner.nextLine().trim();
-        Double prezzo = leggiDoubleOpzionale("Costo biglietto (EUR): ");
-
-        if (anno == null || durata == null || etaMinima == null || prezzo == null) {
-            System.out.println("Dati numerici mancanti o non validi.");
+        if (titolo.isEmpty()) {
+            System.out.println("Titolo obbligatorio.");
             return;
         }
+
+        String genere = null;
+        String regista = null;
+        Integer anno = null;
+        Integer durata = null;
+        Integer etaMinima = null;
+
         try {
-            String msg = conn.aggiungiProiezione(titolo, genere, regista, anno, durata, etaMinima, dataOra, prezzo);
+            List<ProiezioneInfo> trovati = conn.cercaProiezioni(titolo, "", "", "", "", "", "0");
+            for (ProiezioneInfo p : trovati) {
+                if (p.titolo().equalsIgnoreCase(titolo)) {
+                    System.out.println("Film già presente in catalogo: " + p.titolo()
+                            + " | Genere: " + p.genere()
+                            + " | Regista: " + p.regista()
+                            + " | Anno: " + p.anno()
+                            + " | Durata: " + p.durataMinuti() + " min"
+                            + " | Età minima: " + p.etaMinima());
+                    System.out.print("Usare i dati già salvati? (S/n): ");
+                    if (!"n".equalsIgnoreCase(scanner.nextLine().trim())) {
+                        titolo = p.titolo();
+                        genere = p.genere();
+                        regista = p.regista();
+                        anno = p.anno();
+                        durata = p.durataMinuti();
+                        etaMinima = p.etaMinima();
+                    }
+                    break;
+                }
+            }
+        } catch (ServerException | IOException ignored) {
+            // Se la ricerca preliminare non riesce, prosegue con l'inserimento manuale.
+        }
+
+        if (genere == null) {
+            System.out.print("Genere: ");
+            genere = scanner.nextLine().trim();
+            if (genere.isEmpty()) {
+                System.out.println("Genere obbligatorio.");
+                return;
+            }
+            System.out.print("Regista: ");
+            regista = scanner.nextLine().trim();
+            if (regista.isEmpty()) {
+                System.out.println("Regista obbligatorio.");
+                return;
+            }
+            anno = leggiInteroOpzionale("Anno di uscita: ");
+            if (anno == null) {
+                System.out.println("Anno non valido.");
+                return;
+            }
+            durata = leggiInteroOpzionale("Durata (minuti): ");
+            if (durata == null) {
+                System.out.println("Durata non valida.");
+                return;
+            }
+            etaMinima = leggiInteroOpzionale("Età minima (0 se per tutti): ");
+            if (etaMinima == null) {
+                System.out.println("Età minima non valida.");
+                return;
+            }
+        }
+
+        System.out.print("Data e ora proiezione (YYYY-MM-DD HH:MM): ");
+        String dataOra = scanner.nextLine().trim();
+        if (dataOra.isEmpty()) {
+            System.out.println("Data e ora obbligatorie.");
+            return;
+        }
+        Double prezzo = leggiDoubleOpzionale("Costo biglietto (EUR): ");
+        if (prezzo == null) {
+            System.out.println("Prezzo non valido.");
+            return;
+        }
+
+        try {
+            String msg = conn.aggiungiProiezione(titolo, genere, regista, anno, durata, etaMinima, dataOra, prezzo, false);
             System.out.println("OK: " + msg);
         } catch (ServerException e) {
-            System.out.println("Errore inserimento: " + e.getMessage());
+            if (e.getMessage() != null && e.getMessage().startsWith("CONFERMA_FILM: ")) {
+                System.out.println("ATTENZIONE: " + e.getMessage().substring("CONFERMA_FILM: ".length()));
+                System.out.print("Procedere utilizzando i metadati già salvati? (s/N): ");
+                if (!"s".equalsIgnoreCase(scanner.nextLine().trim())) {
+                    System.out.println("Inserimento annullato.");
+                    return;
+                }
+                try {
+                    String msg = conn.aggiungiProiezione(titolo, genere, regista, anno, durata, etaMinima, dataOra, prezzo, true);
+                    System.out.println("OK: " + msg);
+                } catch (ServerException e2) {
+                    System.out.println("Errore inserimento: " + e2.getMessage());
+                } catch (IOException e2) {
+                    System.err.println("Errore di rete: " + e2.getMessage());
+                }
+            } else {
+                System.out.println("Errore inserimento: " + e.getMessage());
+            }
         } catch (IOException e) {
             System.err.println("Errore di rete: " + e.getMessage());
         }
@@ -503,8 +698,8 @@ public class ClientCM {
     }
 
     private void visualizzaPrenotazioniOdierne() {
-        String oggi = LocalDate.now().toString();
         try {
+            String oggi = conn.orarioServer().toLocalDate().toString();
             List<PrenotazioneBigliettaioInfo> lista = conn.cercaPrenotazioni("", "", "", oggi, oggi);
             System.out.println("\n--- PRENOTAZIONI IN DATA ODIERNA (" + oggi + ") ---");
             stampaListaPrenotazioniBigliettaio(lista);
@@ -568,6 +763,9 @@ public class ClientCM {
     private void stampaListaProiezioni(List<ProiezioneInfo> proiezioni) {
         if (proiezioni.isEmpty()) {
             System.out.println("Nessuna proiezione trovata.");
+            if (conn.isUltimaListaTroncata()) {
+                System.out.println("Attenzione: risultati troncati dal server. Usa i filtri per restringere la ricerca.");
+            }
             return;
         }
         System.out.printf("%-6s | %-32s | %-12s | %-19s | %-7s | %-6s%n",
@@ -579,6 +777,9 @@ public class ClientCM {
             String dataCut = p.dataOra().length() > 19 ? p.dataOra().substring(0, 19) : p.dataOra();
             System.out.printf("%-6d | %-32s | %-12s | %-19s | EUR %-4s | %-6d%n",
                     p.idProiezione(), titoloCut, genereCut, dataCut, p.prezzoBiglietto(), p.postiDisponibili());
+        }
+        if (conn.isUltimaListaTroncata()) {
+            System.out.println("Attenzione: risultati troncati dal server. Usa i filtri per restringere la ricerca.");
         }
     }
 
@@ -615,6 +816,9 @@ public class ClientCM {
     private void stampaListaPrenotazioniBigliettaio(List<PrenotazioneBigliettaioInfo> lista) {
         if (lista.isEmpty()) {
             System.out.println("Nessuna prenotazione trovata.");
+            if (conn.isUltimaListaTroncata()) {
+                System.out.println("Attenzione: risultati troncati dal server. Usa i filtri per restringere la ricerca.");
+            }
             return;
         }
         System.out.printf("%-10s | %-22s | %-26s | %-19s | %-5s | %-7s%n",
@@ -627,6 +831,9 @@ public class ClientCM {
                     ? pr.dataOraProiezione().substring(0, 19) : pr.dataOraProiezione();
             System.out.printf("%-10s | %-22s | %-26s | %-19s | %-5d | EUR %-4s%n",
                     pr.codiceUnivoco(), cliCut, filmCut, dataCut, pr.numeroBiglietti(), pr.costoTotale());
+        }
+        if (conn.isUltimaListaTroncata()) {
+            System.out.println("Attenzione: risultati troncati dal server. Usa i filtri per restringere la ricerca.");
         }
     }
 

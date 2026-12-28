@@ -70,6 +70,7 @@ import javax.swing.table.DefaultTableModel;
  * proiezionisti e bigliettai (incluse le statistiche per proiezione). Tutte le
  * chiamate di rete sono eseguite in background con {@link SwingWorker} per
  * evitare blocchi dell'EDT e richieste concorrenti sulla stessa connessione.
+ *
  * @author Costantini Marco
  * @author Colombo Davide
  * @author Bonza Lorenzo
@@ -99,13 +100,13 @@ public class ClientGUI extends JFrame {
     private static final String CARD_BIGLIETTAIO = "BIGLIETTAIO";
 
     /** Connessione TCP attiva verso il server gestita tramite <code>conn</code>. */
-    private final ClientConnection conn;
+    private ClientConnection conn;
     /** Gestore di layout a schede <code>cardLayout</code> per la navigazione. */
     private final CardLayout cardLayout = new CardLayout();
     /** Pannello contenitore principale <code>rootPanel</code> associato a <code>cardLayout</code>. */
     private final JPanel rootPanel = new JPanel(cardLayout);
     /** Livello trasparente <code>busyOverlay</code> attivo durante le chiamate di rete. */
-    private final JPanel busyOverlay = new JPanel();
+    private final JPanel busyOverlay = creaBusyOverlay();
     /** Flag <code>richiestaInCorso</code> che impedisce chiamate TCP sovrapposte. */
     private boolean richiestaInCorso;
     /** Sessione utente corrente <code>sessione</code>, oppure <code>null</code> se guest. */
@@ -189,6 +190,8 @@ public class ClientGUI extends JFrame {
 
     /** Etichetta <code>lblClienteWelcome</code> di benvenuto dell'area cliente. */
     private JLabel lblClienteWelcome;
+    /** Pulsante <code>btnImpostaDataNascita</code> per aggiungere la data di nascita se omessa in registrazione. */
+    private JButton btnImpostaDataNascita;
     /** Modello dati <code>modelPrenAttive</code> delle prenotazioni future del cliente. */
     private DefaultTableModel modelPrenAttive;
     /** Modello dati <code>modelPrenTutte</code> di tutte le prenotazioni del cliente. */
@@ -260,6 +263,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Costruisce la finestra principale collegata a una connessione TCP già aperta.
+     *
      * @param conn connessione attiva verso il server CineMax
      */
     public ClientGUI(ClientConnection conn) {
@@ -271,9 +275,6 @@ public class ClientGUI extends JFrame {
         setLocationRelativeTo(null);
         setContentPane(rootPanel);
 
-        busyOverlay.setOpaque(false);
-        busyOverlay.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        busyOverlay.addMouseListener(new MouseAdapter() { });
         setGlassPane(busyOverlay);
 
         addWindowListener(new WindowAdapter() {
@@ -295,6 +296,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Avvia il client grafico CineMax richiedendo prima host e porta del server.
+     *
      * @param args argomenti da riga di comando (non utilizzati)
      */
     public static void main(String[] args) {
@@ -313,6 +315,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Mostra una finestra di dialogo per configurare la connessione al server TCP.
+     *
      * @return connessione aperta, oppure <code>null</code> se l'utente annulla
      */
     private static ClientConnection apriDialogConnessione() {
@@ -377,6 +380,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Costruisce la schermata iniziale con login, registrazione e accesso guest.
+     *
      * @return pannello della schermata iniziale
      */
     private JPanel creaPannelloHome() {
@@ -429,6 +433,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Costruisce la schermata di registrazione di un nuovo cliente.
+     *
      * @return pannello del modulo di registrazione
      */
     private JPanel creaPannelloRegistrazione() {
@@ -449,8 +454,14 @@ public class ClientGUI extends JFrame {
         aggiungiRiga(form, 1, "Nome*:", txtRegNome);
         aggiungiRiga(form, 2, "Cognome*:", txtRegCognome);
         aggiungiRiga(form, 3, "Password*:", txtRegPass);
-        aggiungiRiga(form, 4, "Data di nascita (YYYY-MM-DD):", txtRegDataNascita);
+        aggiungiRiga(form, 4, "Data di nascita (YYYY-MM-DD, facolt.):", txtRegDataNascita);
         aggiungiRiga(form, 5, "Luogo di domicilio*:", txtRegDomicilio);
+        JLabel avvisoEta = new JLabel(
+                "<html><i>Nota: la data di nascita è facoltativa, ma senza di essa non potrai<br>"
+                + "prenotare film con età minima &gt; 0 (potrai aggiungerla in seguito dall'Area Cliente).</i></html>");
+        avvisoEta.setForeground(new Color(140, 80, 0));
+        avvisoEta.setFont(avvisoEta.getFont().deriveFont(11f));
+        aggiungiIntero(form, 6, avvisoEta);
         p.add(form, BorderLayout.CENTER);
 
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 6));
@@ -462,6 +473,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Costruisce la schermata di ricerca proiezioni, usata anche per la vista guest a 3 mesi.
+     *
      * @return pannello di ricerca e tabella risultati
      */
     private JPanel creaPannelloProiezioni() {
@@ -523,6 +535,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Costruisce la schermata con i dettagli della proiezione e l'eventuale prenotazione.
+     *
      * @return pannello di dettaglio proiezione
      */
     private JPanel creaPannelloDettaglio() {
@@ -581,6 +594,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Costruisce la dashboard dedicata al cliente autenticato.
+     *
      * @return pannello area cliente
      */
     private JPanel creaPannelloCliente() {
@@ -588,10 +602,13 @@ public class ClientGUI extends JFrame {
         p.setBorder(new EmptyBorder(14, 16, 14, 16));
 
         lblClienteWelcome = intestazione("Area Cliente", 18f, JLabel.LEFT);
+        btnImpostaDataNascita = bottone("Imposta data di nascita", e -> apriDialogDataNascita());
+        btnImpostaDataNascita.setVisible(false);
         JPanel header = new JPanel(new BorderLayout());
         header.add(lblClienteWelcome, BorderLayout.WEST);
         header.add(barraDestra(
                 bottone("Cerca proiezioni e prenota", e -> apriSchermataProiezioni(false, "")),
+                btnImpostaDataNascita,
                 bottone("Logout", e -> eseguiLogout())
         ), BorderLayout.EAST);
         p.add(header, BorderLayout.NORTH);
@@ -623,6 +640,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Costruisce la dashboard dedicata al proiezionista autenticato.
+     *
      * @return pannello area proiezionista
      */
     private JPanel creaPannelloProiezionista() {
@@ -638,7 +656,7 @@ public class ClientGUI extends JFrame {
         JTabbedPane tabs = new JTabbedPane();
 
         JPanel tabNuova = new JPanel(new BorderLayout(8, 8));
-        JPanel form = creaBoxForm("Inserisci nuovo film e dati proiezione");
+        JPanel form = creaBoxForm("Inserisci nuovo film e dati proiezione (per film esistenti premi 'Compila da film esistente')");
         txtNewTitolo = new JTextField(22);
         txtNewGenere = new JTextField(22);
         txtNewRegista = new JTextField(22);
@@ -655,7 +673,10 @@ public class ClientGUI extends JFrame {
         aggiungiRiga(form, 5, "Età minima (0 = tutti)*:", txtNewEta);
         aggiungiRiga(form, 6, "Data e ora (YYYY-MM-DD HH:MM)*:", txtNewDataOra);
         aggiungiRiga(form, 7, "Costo biglietto (EUR)*:", txtNewPrezzo);
+        JButton btnCompila = bottone("Compila da film esistente", e -> compilaDaFilmEsistente());
+        btnCompila.setToolTipText("Inserisci almeno parte del titolo nel campo sopra per autocompilare i dati del film.");
         JPanel nuovaBtns = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 8));
+        nuovaBtns.add(btnCompila);
         nuovaBtns.add(bottone("Svuota campi", e -> pulisciFormProiezione()));
         nuovaBtns.add(bottone("Inserisci proiezione", e -> eseguiInserimentoProiezione()));
         tabNuova.add(form, BorderLayout.CENTER);
@@ -674,9 +695,9 @@ public class ClientGUI extends JFrame {
 
         txtFiltroStor = new JTextField(20);
         txtFiltroStor.addActionListener(e -> caricaProiezioniTempo("2"));
-        modelStor = creaModello("ID", "Titolo", "Genere", "Data / Ora", "Prezzo (EUR)", "Posti liberi");
+        modelStor = creaModello("ID", "Titolo", "Genere", "Data / Ora", "Prezzo (EUR)", "Posti invenduti");
         tblStor = creaTabella(modelStor, null);
-        impostaLarghezze(tblStor, 55, 290, 140, 165, 100, 95);
+        impostaLarghezze(tblStor, 55, 290, 140, 165, 100, 105);
         JPanel tabStor = creaTabListaProiezioni(txtFiltroStor, tblStor,
                 () -> caricaProiezioniTempo("2"),
                 bottone("Statistiche", e -> mostraStatistiche(tblStor, listaStor)));
@@ -690,6 +711,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Costruisce la dashboard dedicata al bigliettaio autenticato.
+     *
      * @return pannello area bigliettaio
      */
     private JPanel creaPannelloBigliettaio() {
@@ -779,6 +801,11 @@ public class ClientGUI extends JFrame {
             switch (s.ruolo()) {
                 case CLIENTE -> {
                     lblClienteWelcome.setText("Area Cliente - " + info);
+                    btnImpostaDataNascita.setVisible(!conn.isDataNascitaPresente());
+                    if (btnImpostaDataNascita.getParent() != null) {
+                        btnImpostaDataNascita.getParent().revalidate();
+                        btnImpostaDataNascita.getParent().repaint();
+                    }
                     cardLayout.show(rootPanel, CARD_CLIENTE);
                     aggiornaPrenotazioniCliente();
                 }
@@ -804,23 +831,32 @@ public class ClientGUI extends JFrame {
             conn.logout();
             return null;
         }, u -> {
-            sessione = null;
-            proiezioneCorrente = null;
-            listaProiezioni.clear();
-            listaPrenAttive.clear();
-            listaPian.clear();
-            listaStor.clear();
-            listaOggi.clear();
-            listaBiglRicerca.clear();
-            modelProiezioni.setRowCount(0);
-            modelPrenAttive.setRowCount(0);
-            modelPrenTutte.setRowCount(0);
-            modelPian.setRowCount(0);
-            modelStor.setRowCount(0);
-            modelOggi.setRowCount(0);
-            modelBiglRicerca.setRowCount(0);
+            pulisciStatoSessione();
             cardLayout.show(rootPanel, CARD_HOME);
         });
+    }
+
+    /**
+     * Azzera la sessione corrente, le liste in memoria e tutte le tabelle locali.
+     */
+    private void pulisciStatoSessione() {
+        sessione = null;
+        proiezioneCorrente = null;
+        modalitaGuestTreMesi = false;
+        listaProiezioni.clear();
+        listaPrenAttive.clear();
+        listaPian.clear();
+        listaStor.clear();
+        listaOggi.clear();
+        listaBiglRicerca.clear();
+        modelProiezioni.setRowCount(0);
+        modelPrenAttive.setRowCount(0);
+        modelPrenTutte.setRowCount(0);
+        modelPian.setRowCount(0);
+        modelStor.setRowCount(0);
+        modelOggi.setRowCount(0);
+        modelBiglRicerca.setRowCount(0);
+        btnImpostaDataNascita.setVisible(false);
     }
 
     /**
@@ -833,8 +869,20 @@ public class ClientGUI extends JFrame {
         String pw = new String(txtRegPass.getPassword());
         String dn = txtRegDataNascita.getText().trim();
         String dom = txtRegDomicilio.getText().trim();
-        if (u.isEmpty() || n.isEmpty() || c.isEmpty() || pw.trim().isEmpty() || dom.isEmpty()) {
+        if (u.isEmpty() || n.isEmpty() || c.isEmpty() || pw.isEmpty() || dom.isEmpty()) {
             avviso("Compilare tutti i campi obbligatori (*).");
+            return;
+        }
+        if (pw.trim().isEmpty()) {
+            avviso("La password non può essere composta da soli spazi.");
+            return;
+        }
+        if (dn.isEmpty() && !conferma(
+                "Non hai inserito la data di nascita.\n"
+                + "Senza questo dato non potrai prenotare film con età minima > 0 (VM6, VM12, VM14, VM18)\n"
+                + "finché non la aggiungerai dall'Area Cliente.\n\n"
+                + "Vuoi completare comunque la registrazione senza data di nascita?",
+                "Data di nascita mancante")) {
             return;
         }
         eseguiTask(() -> conn.registraCliente(u, n, c, pw, dn, dom), msg -> {
@@ -842,6 +890,41 @@ public class ClientGUI extends JFrame {
             pulisciRegistrazione();
             txtLoginUser.setText(u);
             cardLayout.show(rootPanel, CARD_HOME);
+        });
+    }
+
+    /**
+     * Apre una finestra di dialogo per impostare la data di nascita omessa in registrazione.
+     */
+    private void apriDialogDataNascita() {
+        if (sessione == null) {
+            return;
+        }
+        JTextField txtData = new JTextField(12);
+        JPanel panel = new JPanel(new GridBagLayout());
+        aggiungiRiga(panel, 0, "Data di nascita (YYYY-MM-DD):", txtData);
+        JLabel nota = new JLabel("<html><i>Una volta salvata non potrà essere modificata.</i></html>");
+        nota.setForeground(Color.DARK_GRAY);
+        nota.setFont(nota.getFont().deriveFont(11f));
+        aggiungiIntero(panel, 1, nota);
+
+        if (JOptionPane.showConfirmDialog(this, panel,
+                "Imposta data di nascita", JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) {
+            return;
+        }
+        String data = txtData.getText().trim();
+        if (data.isEmpty()) {
+            avviso("Inserire la data di nascita nel formato YYYY-MM-DD.");
+            return;
+        }
+        eseguiTask(() -> conn.impostaDataNascita(sessione.username(), data), msg -> {
+            btnImpostaDataNascita.setVisible(false);
+            if (btnImpostaDataNascita.getParent() != null) {
+                btnImpostaDataNascita.getParent().revalidate();
+                btnImpostaDataNascita.getParent().repaint();
+            }
+            info(msg + "\nOra puoi prenotare anche film con età minima.", "Data di nascita salvata");
         });
     }
 
@@ -859,6 +942,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Apre la schermata di ricerca proiezioni impostando eventualmente il filtro guest a 3 mesi.
+     *
      * @param guestTreMesi <code>true</code> per limitare i risultati ai prossimi 3 mesi
      * @param titoloIniziale titolo parziale o completo da precompilare
      */
@@ -869,15 +953,24 @@ public class ClientGUI extends JFrame {
         txtFiltroPrezzoMin.setText("");
         txtFiltroPrezzoMax.setText("");
         if (guestTreMesi) {
-            LocalDate oggi = LocalDate.now();
+            LocalDate oggi = conn.todayServer();
             txtFiltroDataDa.setText(oggi.toString());
             txtFiltroDataA.setText(oggi.plusMonths(3).toString());
+            txtFiltroDataDa.setEnabled(false);
+            txtFiltroDataA.setEnabled(false);
+            String tip = "Disabilitato in modalità Guest (prossimi 3 mesi). Premi 'Pulisci' per la ricerca libera.";
+            txtFiltroDataDa.setToolTipText(tip);
+            txtFiltroDataA.setToolTipText(tip);
             chkSoloFuture.setSelected(true);
             chkSoloFuture.setEnabled(false);
-            lblHeaderProiezioni.setText("Proiezioni nei prossimi 3 mesi (Guest)");
+            lblHeaderProiezioni.setText("Proiezioni nei prossimi 3 mesi (Guest — premi Pulisci per ricerca libera)");
         } else {
             txtFiltroDataDa.setText("");
             txtFiltroDataA.setText("");
+            txtFiltroDataDa.setEnabled(true);
+            txtFiltroDataA.setEnabled(true);
+            txtFiltroDataDa.setToolTipText(null);
+            txtFiltroDataA.setToolTipText(null);
             chkSoloFuture.setSelected(true);
             chkSoloFuture.setEnabled(true);
             lblHeaderProiezioni.setText(sessione != null && sessione.ruolo() == Ruolo.CLIENTE
@@ -888,10 +981,10 @@ public class ClientGUI extends JFrame {
     }
 
     /**
-     * Ripristina i filtri di ricerca proiezioni mantenendo la modalità attiva corrente.
+     * Ripristina tutti i filtri di ricerca proiezioni, uscendo dall'eventuale modalità Guest a 3 mesi.
      */
     private void resetFiltriProiezioni() {
-        apriSchermataProiezioni(modalitaGuestTreMesi, "");
+        apriSchermataProiezioni(false, "");
     }
 
     /**
@@ -908,23 +1001,43 @@ public class ClientGUI extends JFrame {
         boolean soloTreMesi = modalitaGuestTreMesi;
 
         eseguiTask(() -> {
-            List<ProiezioneInfo> trovate = conn.cercaProiezioni(tit, gen, dDa, dA, pMin, pMax, tempo);
+            LocalDateTime now = conn.orarioServer();
+            String dataDaEff = soloTreMesi ? now.toLocalDate().toString() : dDa;
+            String dataAEff = soloTreMesi ? now.toLocalDate().plusMonths(3).toString() : dA;
+            List<ProiezioneInfo> trovate = conn.cercaProiezioni(tit, gen, dataDaEff, dataAEff, pMin, pMax, tempo);
+            boolean troncato = conn.isUltimaListaTroncata();
+            int limite = trovate.size();
             if (!soloTreMesi) {
-                return trovate;
+                return new Object[] { trovate, troncato, limite, dataDaEff, dataAEff };
             }
-            LocalDateTime now = LocalDateTime.now();
-            LocalDateTime limite = now.plusMonths(3);
+            LocalDateTime limiteData = now.plusMonths(3);
             List<ProiezioneInfo> filtrate = new ArrayList<>();
             for (ProiezioneInfo x : trovate) {
                 LocalDateTime dt = parseTimestampSafe(x.dataOra());
-                if (dt.isAfter(now) && !dt.isAfter(limite)) {
+                if (dt.isAfter(now) && !dt.isAfter(limiteData)) {
                     filtrate.add(x);
                 }
             }
-            return filtrate;
+            return new Object[] { filtrate, troncato, limite, dataDaEff, dataAEff };
         }, res -> {
-            listaProiezioni = res;
-            popolaProiezioni(modelProiezioni, res);
+            @SuppressWarnings("unchecked")
+            List<ProiezioneInfo> righe = (List<ProiezioneInfo>) res[0];
+            boolean troncato = (Boolean) res[1];
+            int limite = (Integer) res[2];
+            if (soloTreMesi) {
+                txtFiltroDataDa.setText((String) res[3]);
+                txtFiltroDataA.setText((String) res[4]);
+            }
+            listaProiezioni = righe;
+            popolaProiezioni(modelProiezioni, righe);
+            if (troncato) {
+                avviso("Risultati troncati: il server ha restituito solo le prime " + limite
+                        + " proiezioni. Usa i filtri per restringere la ricerca.");
+            } else if (righe.isEmpty()) {
+                avviso(soloTreMesi
+                        ? "Nessuna proiezione trovata nei prossimi 3 mesi con questi filtri. Premi 'Pulisci' per cercare su tutte le date."
+                        : "Nessuna proiezione trovata con i criteri selezionati.");
+            }
         });
     }
 
@@ -938,7 +1051,10 @@ public class ClientGUI extends JFrame {
             return;
         }
         int id = listaProiezioni.get(row).idProiezione();
-        eseguiTask(() -> conn.visualizzaProiezione(id), d -> {
+        eseguiTask(() -> {
+            conn.orarioServer();
+            return conn.visualizzaProiezione(id);
+        }, d -> {
             mostraDettaglioProiezione(d);
             cardLayout.show(rootPanel, CARD_DETTAGLIO);
         });
@@ -946,6 +1062,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Aggiorna i campi visivi della schermata di dettaglio proiezione.
+     *
      * @param p dati dettagliati della proiezione
      */
     private void mostraDettaglioProiezione(ProiezioneInfo p) {
@@ -963,7 +1080,7 @@ public class ClientGUI extends JFrame {
         boolean eCliente = sessione != null && sessione.ruolo() == Ruolo.CLIENTE;
         pnlPrenotazioneCliente.setVisible(eCliente);
         if (eCliente) {
-            boolean futura = parseTimestampSafe(p.dataOra()).isAfter(LocalDateTime.now());
+            boolean futura = parseTimestampSafe(p.dataOra()).isAfter(conn.nowServer());
             int posti = p.postiDisponibili();
             if (!futura || posti <= 0) {
                 spnNumBiglietti.setEnabled(false);
@@ -1011,9 +1128,10 @@ public class ClientGUI extends JFrame {
                 "Conferma prenotazione")) {
             return;
         }
-        eseguiTask(() -> new Object[] {
-                conn.creaPrenotazione(sessione.username(), idProj, num),
-                conn.visualizzaProiezione(idProj)
+        eseguiTask(() -> {
+            String[] res = conn.creaPrenotazione(sessione.username(), idProj, num);
+            conn.orarioServer();
+            return new Object[] { res, conn.visualizzaProiezione(idProj) };
         }, dati -> {
             String[] res = (String[]) dati[0];
             mostraDettaglioProiezione((ProiezioneInfo) dati[1]);
@@ -1031,8 +1149,10 @@ public class ClientGUI extends JFrame {
             return;
         }
         String username = sessione.username();
-        eseguiTask(() -> conn.miePrenotazioni(username), tutte -> {
-            LocalDateTime now = LocalDateTime.now();
+        eseguiTask(() -> new Object[] { conn.orarioServer(), conn.miePrenotazioni(username) }, dati -> {
+            LocalDateTime now = (LocalDateTime) dati[0];
+            @SuppressWarnings("unchecked")
+            List<PrenotazioneClienteInfo> tutte = (List<PrenotazioneClienteInfo>) dati[1];
             List<PrenotazioneClienteInfo> attive = new ArrayList<>();
             for (PrenotazioneClienteInfo pr : tutte) {
                 if (parseTimestampSafe(pr.dataOraProiezione()).isAfter(now)) {
@@ -1046,7 +1166,8 @@ public class ClientGUI extends JFrame {
     }
 
     /**
-     * Apre una finestra di dialogo per spostare una prenotazione attiva su un'altra proiezione futura.
+     * Apre una finestra di dialogo per spostare una prenotazione attiva su un'altra
+     * data e ora futura dello stesso film.
      */
     private void apriDialogModificaPrenotazione() {
         int row = tblPrenAttive.getSelectedRow();
@@ -1055,52 +1176,147 @@ public class ClientGUI extends JFrame {
             return;
         }
         PrenotazioneClienteInfo sel = listaPrenAttive.get(row);
-        JDialog d = new JDialog(this, "Modifica prenotazione " + sel.codiceUnivoco(), true);
-        d.setSize(740, 430);
+        JDialog d = new JDialog(this, "Cambia data prenotazione " + sel.codiceUnivoco(), true);
+        d.setSize(760, 430);
         d.setLocationRelativeTo(this);
         d.setLayout(new BorderLayout(8, 8));
 
-        JTextField txtTit = new JTextField(sel.titoloFilm(), 20);
+        JPanel top = new JPanel(new GridLayout(2, 1, 0, 4));
+        top.setBorder(new EmptyBorder(8, 10, 4, 10));
+        JLabel lblRiepilogo = new JLabel("Film: " + sel.titoloFilm()
+                + "  |  Data attuale: " + formattaDataOra(sel.dataOraProiezione())
+                + "  |  Biglietti: " + sel.numeroBiglietti()
+                + "  |  Totale attuale: EUR " + sel.costoTotale());
+        JLabel lblStato = new JLabel("Caricamento date alternative...");
+        lblStato.setForeground(Color.DARK_GRAY);
+        top.add(lblRiepilogo);
+        top.add(lblStato);
+
         DefaultTableModel mod = creaModello("ID", "Titolo", "Genere", "Data / Ora", "Prezzo (EUR)", "Posti liberi");
         JTable tbl = creaTabella(mod, null);
         impostaLarghezze(tbl, 50, 220, 110, 150, 90, 90);
         List<ProiezioneInfo> future = new ArrayList<>();
 
-        Runnable carica = () -> eseguiTask(
-                () -> conn.cercaProiezioni(txtTit.getText().trim(), "", "", "", "", "", "1"),
-                res -> {
-                    future.clear();
-                    future.addAll(res);
-                    popolaProiezioni(mod, res);
-                });
-        txtTit.addActionListener(e -> carica.run());
+        JButton btnAggiorna = new JButton("Aggiorna");
+        JButton btnAnnulla = new JButton("Annulla");
+        JButton btnSposta = new JButton("Sposta su questa proiezione");
+        btnSposta.setEnabled(false);
 
-        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
-        top.add(new JLabel("Filtra per titolo:"));
-        top.add(txtTit);
-        top.add(bottone("Cerca proiezioni future", e -> carica.run()));
+        Runnable carica = () -> {
+            boolean[] caricamentoRiuscito = { false };
+            lblStato.setText("Caricamento date alternative...");
+            lblStato.setForeground(Color.DARK_GRAY);
+            btnAggiorna.setEnabled(false);
+            btnAnnulla.setEnabled(false);
+            btnSposta.setEnabled(false);
+            eseguiTask(
+                    () -> new Object[] {
+                        conn.orarioServer(),
+                        conn.cercaProiezioni(sel.titoloFilm(), "", "", "", "", "", "1")
+                    },
+                    dati -> {
+                        caricamentoRiuscito[0] = true;
+                        LocalDateTime now = (LocalDateTime) dati[0];
+                        @SuppressWarnings("unchecked")
+                        List<ProiezioneInfo> res = (List<ProiezioneInfo>) dati[1];
+                        future.clear();
+                        LocalDateTime dtAttuale = parseTimestampSafe(sel.dataOraProiezione());
+                        for (ProiezioneInfo x : res) {
+                            LocalDateTime dtNuova = parseTimestampSafe(x.dataOra());
+                            boolean stessaData = !dtNuova.equals(LocalDateTime.MIN) && dtNuova.equals(dtAttuale);
+                            if (x.titolo().equalsIgnoreCase(sel.titoloFilm())
+                                    && !stessaData
+                                    && dtNuova.isAfter(now)
+                                    && x.postiDisponibili() >= sel.numeroBiglietti()) {
+                                future.add(x);
+                            }
+                        }
+                        popolaProiezioni(mod, future);
+                        if (future.isEmpty()) {
+                            lblStato.setText("Nessun'altra proiezione futura di questo film ha almeno "
+                                    + sel.numeroBiglietti()
+                                    + (sel.numeroBiglietti() == 1 ? " posto libero." : " posti liberi."));
+                            lblStato.setForeground(new Color(160, 40, 40));
+                            btnSposta.setEnabled(false);
+                        } else {
+                            lblStato.setText("Seleziona la nuova data e ora (" + future.size()
+                                    + (future.size() == 1 ? " opzione disponibile)." : " opzioni disponibili)."));
+                            lblStato.setForeground(Color.DARK_GRAY);
+                            btnSposta.setEnabled(true);
+                        }
+                    },
+                    d,
+                    () -> {
+                        btnAggiorna.setEnabled(true);
+                        btnAnnulla.setEnabled(true);
+                        if (!caricamentoRiuscito[0]) {
+                            lblStato.setText("Caricamento non riuscito. Riprova con 'Aggiorna'.");
+                            lblStato.setForeground(new Color(160, 40, 40));
+                        }
+                    });
+        };
+
+        btnAggiorna.addActionListener(e -> carica.run());
+        btnAnnulla.addActionListener(e -> d.dispose());
+        btnSposta.addActionListener(e -> {
+            int i = tbl.getSelectedRow();
+            if (i < 0 || i >= future.size()) {
+                JOptionPane.showMessageDialog(d, "Seleziona la nuova proiezione.",
+                        "Attenzione", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            ProiezioneInfo scelta = future.get(i);
+            BigDecimal vecchioUnitario = new BigDecimal(sel.costoUnitario()).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal nuovoUnitario = new BigDecimal(scelta.prezzoBiglietto()).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal vecchioTotale = new BigDecimal(sel.costoTotale()).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal nuovoTotale = nuovoUnitario
+                    .multiply(BigDecimal.valueOf(sel.numeroBiglietti()))
+                    .setScale(2, RoundingMode.HALF_UP);
+
+            StringBuilder msgConferma = new StringBuilder();
+            msgConferma.append("Spostare la prenotazione ").append(sel.codiceUnivoco())
+                    .append(" per '").append(sel.titoloFilm()).append("' (")
+                    .append(sel.numeroBiglietti())
+                    .append(sel.numeroBiglietti() == 1 ? " biglietto" : " biglietti").append(")\n")
+                    .append("Da: ").append(formattaDataOra(sel.dataOraProiezione()))
+                    .append("\nA:  ").append(formattaDataOra(scelta.dataOra()));
+            if (nuovoUnitario.compareTo(vecchioUnitario) != 0 || nuovoTotale.compareTo(vecchioTotale) != 0) {
+                msgConferma.append("\n\nAttenzione — il prezzo cambia:\n")
+                        .append("Prezzo unitario: EUR ").append(vecchioUnitario.toPlainString())
+                        .append(" -> EUR ").append(nuovoUnitario.toPlainString()).append("\n")
+                        .append("Totale: EUR ").append(vecchioTotale.toPlainString())
+                        .append(" -> EUR ").append(nuovoTotale.toPlainString());
+            } else {
+                msgConferma.append("\n\nTotale invariato: EUR ").append(nuovoTotale.toPlainString());
+            }
+
+            if (JOptionPane.showConfirmDialog(d, msgConferma.toString(),
+                    "Conferma cambio data", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
+                return;
+            }
+
+            int nuovoId = scelta.idProiezione();
+            btnAggiorna.setEnabled(false);
+            btnAnnulla.setEnabled(false);
+            btnSposta.setEnabled(false);
+            eseguiTask(() -> conn.modificaPrenotazione(sessione.username(), sel.codiceUnivoco(), nuovoId),
+                    res -> {
+                        d.dispose();
+                        info("Prenotazione " + res[0] + " aggiornata!\nNuovo totale: EUR " + res[1],
+                                "Modifica completata");
+                        aggiornaPrenotazioniCliente();
+                    },
+                    d,
+                    () -> {
+                        btnAggiorna.setEnabled(true);
+                        btnAnnulla.setEnabled(true);
+                        btnSposta.setEnabled(!future.isEmpty());
+                    });
+        });
 
         d.add(top, BorderLayout.NORTH);
         d.add(new JScrollPane(tbl), BorderLayout.CENTER);
-        d.add(barraDestra(
-                bottone("Annulla", e -> d.dispose()),
-                bottone("Sposta su questa proiezione", e -> {
-                    int i = tbl.getSelectedRow();
-                    if (i < 0 || i >= future.size()) {
-                        JOptionPane.showMessageDialog(d, "Seleziona la nuova proiezione.",
-                                "Attenzione", JOptionPane.WARNING_MESSAGE);
-                        return;
-                    }
-                    int nuovoId = future.get(i).idProiezione();
-                    eseguiTask(() -> conn.modificaPrenotazione(sessione.username(), sel.codiceUnivoco(), nuovoId),
-                            res -> {
-                                d.dispose();
-                                info("Prenotazione " + res[0] + " aggiornata!\nNuovo totale: EUR " + res[1],
-                                        "Modifica completata");
-                                aggiornaPrenotazioniCliente();
-                            });
-                })
-        ), BorderLayout.SOUTH);
+        d.add(barraDestra(btnAggiorna, btnAnnulla, btnSposta), BorderLayout.SOUTH);
 
         carica.run();
         d.setVisible(true);
@@ -1127,6 +1343,64 @@ public class ClientGUI extends JFrame {
     }
 
     /**
+     * Cerca un film già presente in catalogo e compila automaticamente i suoi metadati nel modulo.
+     */
+    private void compilaDaFilmEsistente() {
+        String filtro = txtNewTitolo.getText().trim();
+        if (filtro.isEmpty()) {
+            avviso("Inserisci prima il titolo (anche parziale) del film nel campo 'Titolo film*'.");
+            return;
+        }
+        eseguiTask(() -> conn.cercaProiezioni(filtro, "", "", "", "", "", "0"), res -> {
+            List<ProiezioneInfo> filmUnici = new ArrayList<>();
+            java.util.Set<String> visti = new java.util.HashSet<>();
+            for (ProiezioneInfo p : res) {
+                if (visti.add(p.titolo().toLowerCase(java.util.Locale.ROOT))) {
+                    filmUnici.add(p);
+                }
+            }
+            if (filmUnici.isEmpty()) {
+                avviso("Nessun film trovato in catalogo per '" + filtro + "'.");
+                return;
+            }
+            ProiezioneInfo scelto;
+            if (filmUnici.size() == 1) {
+                scelto = filmUnici.get(0);
+            } else {
+                String[] opzioni = new String[filmUnici.size()];
+                for (int i = 0; i < filmUnici.size(); i++) {
+                    ProiezioneInfo f = filmUnici.get(i);
+                    opzioni[i] = f.titolo() + " (" + f.anno() + " - " + f.regista() + ")";
+                }
+                Object sel = JOptionPane.showInputDialog(this,
+                        "Seleziona il film per autocompilare i campi:",
+                        "Seleziona film esistente",
+                        JOptionPane.PLAIN_MESSAGE, null, opzioni, opzioni[0]);
+                if (sel == null) {
+                    return;
+                }
+                int idx = -1;
+                for (int i = 0; i < opzioni.length; i++) {
+                    if (opzioni[i].equals(sel)) {
+                        idx = i;
+                        break;
+                    }
+                }
+                if (idx < 0) {
+                    return;
+                }
+                scelto = filmUnici.get(idx);
+            }
+            txtNewTitolo.setText(scelto.titolo());
+            txtNewGenere.setText(scelto.genere());
+            txtNewRegista.setText(scelto.regista());
+            txtNewAnno.setText(String.valueOf(scelto.anno()));
+            txtNewDurata.setText(String.valueOf(scelto.durataMinuti()));
+            txtNewEta.setText(String.valueOf(scelto.etaMinima()));
+        });
+    }
+
+    /**
      * Valida il modulo proiezionista e inserisce una nuova proiezione tramite server.
      */
     private void eseguiInserimentoProiezione() {
@@ -1134,30 +1408,79 @@ public class ClientGUI extends JFrame {
         String gen = txtNewGenere.getText().trim();
         String reg = txtNewRegista.getText().trim();
         String dataOra = txtNewDataOra.getText().trim();
-        if (tit.isEmpty() || gen.isEmpty() || reg.isEmpty() || dataOra.isEmpty()) {
-            avviso("Compilare tutti i campi obbligatori (*).");
+        if (tit.isEmpty()) {
+            avviso("Inserire il titolo del film.");
+            return;
+        }
+        if (gen.isEmpty()) {
+            avviso("Inserire il genere del film.");
+            return;
+        }
+        if (reg.isEmpty()) {
+            avviso("Inserire il regista del film.");
+            return;
+        }
+        if (dataOra.isEmpty()) {
+            avviso("Inserire data e ora della proiezione (YYYY-MM-DD HH:MM).");
             return;
         }
         int anno;
-        int durata;
-        int eta;
-        double prezzo;
         try {
             anno = Integer.parseInt(txtNewAnno.getText().trim());
+        } catch (NumberFormatException e) {
+            avviso("Anno di uscita non valido (inserire un numero intero, es. 2026).");
+            return;
+        }
+        int durata;
+        try {
             durata = Integer.parseInt(txtNewDurata.getText().trim());
+        } catch (NumberFormatException e) {
+            avviso("Durata non valida (inserire il numero intero di minuti, es. 120).");
+            return;
+        }
+        int eta;
+        try {
             eta = Integer.parseInt(txtNewEta.getText().trim());
+        } catch (NumberFormatException e) {
+            avviso("Età minima non valida (inserire un numero intero da 0 a 21).");
+            return;
+        }
+        double prezzo;
+        try {
             prezzo = Double.parseDouble(txtNewPrezzo.getText().trim().replace(",", "."));
             if (!Double.isFinite(prezzo)) {
                 throw new NumberFormatException();
             }
         } catch (NumberFormatException e) {
-            avviso("Anno, durata, età minima o prezzo non validi.");
+            avviso("Costo biglietto non valido (inserire un numero, es. 8.50).");
             return;
         }
-        eseguiTask(() -> conn.aggiungiProiezione(tit, gen, reg, anno, durata, eta, dataOra, prezzo), msg -> {
-            info(msg, "Proiezione inserita");
-            pulisciFormProiezione();
-            caricaProiezioniTempo("1");
+        eseguiTask(() -> {
+            try {
+                return new String[] { "OK", conn.aggiungiProiezione(tit, gen, reg, anno, durata, eta, dataOra, prezzo, false) };
+            } catch (ServerException e) {
+                if (e.getMessage() != null && e.getMessage().startsWith("CONFERMA_FILM: ")) {
+                    return new String[] { "CONFERMA", e.getMessage().substring("CONFERMA_FILM: ".length()) };
+                }
+                throw e;
+            }
+        }, res -> {
+            if ("CONFERMA".equals(res[0])) {
+                if (!conferma(res[1] + "\n\nVuoi procedere comunque utilizzando i metadati già salvati?",
+                        "Film già presente in catalogo")) {
+                    return;
+                }
+                eseguiTask(() -> conn.aggiungiProiezione(tit, gen, reg, anno, durata, eta, dataOra, prezzo, true),
+                        msg -> {
+                            info(msg, "Proiezione inserita");
+                            pulisciFormProiezione();
+                            caricaProiezioniTempo("1");
+                        });
+            } else {
+                info(res[1], "Proiezione inserita");
+                pulisciFormProiezione();
+                caricaProiezioniTempo("1");
+            }
         });
     }
 
@@ -1181,34 +1504,66 @@ public class ClientGUI extends JFrame {
     private void caricaDatiProiezionista() {
         String fp = txtFiltroPian.getText().trim();
         String fs = txtFiltroStor.getText().trim();
-        eseguiTask(() -> new Object[] {
-                conn.cercaProiezioni(fp, "", "", "", "", "", "1"),
-                conn.cercaProiezioni(fs, "", "", "", "", "", "2")
+        eseguiTask(() -> {
+            List<ProiezioneInfo> pian = conn.cercaProiezioni(fp, "", "", "", "", "", "1");
+            boolean pianTroncate = conn.isUltimaListaTroncata();
+            List<ProiezioneInfo> stor = conn.cercaProiezioni(fs, "", "", "", "", "", "2");
+            boolean storTroncate = conn.isUltimaListaTroncata();
+            return new Object[] { pian, stor, pianTroncate, storTroncate };
         }, res -> {
             @SuppressWarnings("unchecked")
             List<ProiezioneInfo> pian = (List<ProiezioneInfo>) res[0];
             @SuppressWarnings("unchecked")
             List<ProiezioneInfo> stor = (List<ProiezioneInfo>) res[1];
+            boolean pianTroncate = (Boolean) res[2];
+            boolean storTroncate = (Boolean) res[3];
             listaPian = pian;
             listaStor = stor;
             popolaProiezioni(modelPian, pian);
             popolaProiezioni(modelStor, stor);
+            if (pianTroncate && storTroncate) {
+                avviso("Risultati troncati: mostrate solo le prime " + pian.size()
+                        + " proiezioni pianificate e le prime " + stor.size()
+                        + " proiezioni storiche. Usa il filtro titolo per restringere la ricerca.");
+            } else if (pianTroncate) {
+                avviso("Risultati troncati: mostrate solo le prime " + pian.size()
+                        + " proiezioni pianificate. Usa il filtro titolo per restringere la ricerca.");
+            } else if (storTroncate) {
+                avviso("Risultati troncati: mostrate solo le prime " + stor.size()
+                        + " proiezioni storiche. Usa il filtro titolo per restringere la ricerca.");
+            }
         });
     }
 
     /**
      * Ricarica una sola delle due tabelle del proiezionista.
+     *
      * @param tempo <code>"1"</code> per future, <code>"2"</code> per storiche
      */
     private void caricaProiezioniTempo(String tempo) {
         String filtro = "1".equals(tempo) ? txtFiltroPian.getText().trim() : txtFiltroStor.getText().trim();
-        eseguiTask(() -> conn.cercaProiezioni(filtro, "", "", "", "", "", tempo), res -> {
+        eseguiTask(() -> {
+            List<ProiezioneInfo> righe = conn.cercaProiezioni(filtro, "", "", "", "", "", tempo);
+            boolean troncato = conn.isUltimaListaTroncata();
+            return new Object[] { righe, troncato };
+        }, res -> {
+            @SuppressWarnings("unchecked")
+            List<ProiezioneInfo> righe = (List<ProiezioneInfo>) res[0];
+            boolean troncato = (Boolean) res[1];
             if ("1".equals(tempo)) {
-                listaPian = res;
-                popolaProiezioni(modelPian, res);
+                listaPian = righe;
+                popolaProiezioni(modelPian, righe);
+                if (troncato) {
+                    avviso("Risultati troncati: mostrate solo le prime " + righe.size()
+                            + " proiezioni pianificate. Usa il filtro titolo per restringere la ricerca.");
+                }
             } else {
-                listaStor = res;
-                popolaProiezioni(modelStor, res);
+                listaStor = righe;
+                popolaProiezioni(modelStor, righe);
+                if (troncato) {
+                    avviso("Risultati troncati: mostrate solo le prime " + righe.size()
+                            + " proiezioni storiche. Usa il filtro titolo per restringere la ricerca.");
+                }
             }
         });
     }
@@ -1223,12 +1578,18 @@ public class ClientGUI extends JFrame {
             return;
         }
         ProiezioneInfo p = listaPian.get(row);
+        if (p.postiDisponibili() < CAPIENZA_SALA) {
+            int venduti = CAPIENZA_SALA - p.postiDisponibili();
+            avviso("Impossibile modificare questa proiezione: esistono già prenotazioni ("
+                    + venduti + (venduti == 1 ? " biglietto prenotato)." : " biglietti prenotati)."));
+            return;
+        }
         String iniziale = p.dataOra().length() >= 16 ? p.dataOra().substring(0, 16) : p.dataOra();
         JTextField txtData = new JTextField(iniziale, 18);
         JTextField txtPrezzo = new JTextField("", 10);
         JPanel form = new JPanel(new GridBagLayout());
         aggiungiRiga(form, 0, "Nuova data e ora (YYYY-MM-DD HH:MM):", txtData);
-        aggiungiRiga(form, 1, "Nuovo prezzo EUR (vuoto = invariato):", txtPrezzo);
+        aggiungiRiga(form, 1, "Nuovo prezzo EUR (attuale: " + p.prezzoBiglietto() + ", vuoto = invariato):", txtPrezzo);
 
         if (JOptionPane.showConfirmDialog(this, form,
                 "Modifica proiezione #" + p.idProiezione() + " - " + p.titolo(),
@@ -1257,6 +1618,12 @@ public class ClientGUI extends JFrame {
             return;
         }
         ProiezioneInfo p = listaPian.get(row);
+        if (p.postiDisponibili() < CAPIENZA_SALA) {
+            int venduti = CAPIENZA_SALA - p.postiDisponibili();
+            avviso("Impossibile eliminare questa proiezione: esistono già prenotazioni ("
+                    + venduti + (venduti == 1 ? " biglietto prenotato)." : " biglietti prenotati)."));
+            return;
+        }
         if (!conferma("Eliminare la proiezione #" + p.idProiezione() + " ('" + p.titolo()
                 + "' del " + formattaDataOra(p.dataOra()) + ")?", "Conferma eliminazione")) {
             return;
@@ -1269,6 +1636,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Richiede e mostra in una finestra modale le statistiche di vendita della proiezione selezionata.
+     *
      * @param tbl tabella da cui leggere la riga selezionata
      * @param lista elenco proiezioni corrispondente alle righe della tabella
      */
@@ -1292,10 +1660,21 @@ public class ClientGUI extends JFrame {
      * Carica le prenotazioni relative alla data odierna per il bigliettaio.
      */
     private void caricaPrenotazioniOdierne() {
-        String oggi = LocalDate.now().toString();
-        eseguiTask(() -> conn.cercaPrenotazioni("", "", "", oggi, oggi), res -> {
-            listaOggi = res;
-            popolaBigliettaio(modelOggi, res);
+        eseguiTask(() -> {
+            String oggi = conn.orarioServer().toLocalDate().toString();
+            List<PrenotazioneBigliettaioInfo> righe = conn.cercaPrenotazioni("", "", "", oggi, oggi);
+            boolean troncato = conn.isUltimaListaTroncata();
+            return new Object[] { righe, troncato };
+        }, res -> {
+            @SuppressWarnings("unchecked")
+            List<PrenotazioneBigliettaioInfo> righe = (List<PrenotazioneBigliettaioInfo>) res[0];
+            boolean troncato = (Boolean) res[1];
+            listaOggi = righe;
+            popolaBigliettaio(modelOggi, righe);
+            if (troncato) {
+                avviso("Risultati troncati: mostrate solo le prime " + righe.size()
+                        + " prenotazioni odierne. Usa la ricerca per filtrarle.");
+            }
         });
     }
 
@@ -1308,14 +1687,26 @@ public class ClientGUI extends JFrame {
         String film = txtBiglFilm.getText().trim();
         String da = txtBiglDataDa.getText().trim();
         String a = txtBiglDataA.getText().trim();
-        eseguiTask(() -> conn.cercaPrenotazioni(cod, cli, film, da, a), res -> {
-            listaBiglRicerca = res;
-            popolaBigliettaio(modelBiglRicerca, res);
+        eseguiTask(() -> {
+            List<PrenotazioneBigliettaioInfo> righe = conn.cercaPrenotazioni(cod, cli, film, da, a);
+            boolean troncato = conn.isUltimaListaTroncata();
+            return new Object[] { righe, troncato };
+        }, res -> {
+            @SuppressWarnings("unchecked")
+            List<PrenotazioneBigliettaioInfo> righe = (List<PrenotazioneBigliettaioInfo>) res[0];
+            boolean troncato = (Boolean) res[1];
+            listaBiglRicerca = righe;
+            popolaBigliettaio(modelBiglRicerca, righe);
+            if (troncato) {
+                avviso("Risultati troncati: mostrate solo le prime " + righe.size()
+                        + " prenotazioni. Usa i filtri per restringere la ricerca.");
+            }
         });
     }
 
     /**
      * Mostra una finestra con tutti i dettagli richiesti per la prenotazione selezionata.
+     *
      * @param tbl tabella da cui leggere la riga selezionata
      * @param lista elenco dati corrispondente alle righe della tabella
      */
@@ -1338,16 +1729,47 @@ public class ClientGUI extends JFrame {
 
     /**
      * Esegue un'operazione di rete in background con gestione errori centralizzata.
+     *
      * @param <T> tipo del risultato restituito dal lavoro asincrono
      * @param lavoro operazione da eseguire fuori dall'EDT
      * @param onSuccess callback eseguita sull'EDT in caso di successo
      */
     private <T> void eseguiTask(Callable<T> lavoro, Consumer<T> onSuccess) {
+        eseguiTask(lavoro, onSuccess, null, null);
+    }
+
+    /**
+     * Esegue un'operazione di rete in background bloccando opzionalmente anche un dialogo modale.
+     *
+     * @param <T> tipo del risultato restituito dal lavoro asincrono
+     * @param lavoro operazione da eseguire fuori dall'EDT
+     * @param onSuccess callback eseguita sull'EDT in caso di successo
+     * @param dialogModale dialogo modale da bloccare durante l'operazione, oppure <code>null</code>
+     * @param onFinally callback facoltativa eseguita sempre al termine sull'EDT
+     */
+    private <T> void eseguiTask(Callable<T> lavoro, Consumer<T> onSuccess,
+                                JDialog dialogModale, Runnable onFinally) {
         if (richiestaInCorso) {
             return;
         }
         richiestaInCorso = true;
         busyOverlay.setVisible(true);
+        final Component prevGlassPane;
+        final int prevCloseOp;
+        final JPanel dialogOverlay;
+        if (dialogModale != null) {
+            prevGlassPane = dialogModale.getGlassPane();
+            prevCloseOp = dialogModale.getDefaultCloseOperation();
+            dialogOverlay = creaBusyOverlay();
+            dialogModale.setGlassPane(dialogOverlay);
+            dialogOverlay.setVisible(true);
+            dialogModale.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        } else {
+            prevGlassPane = null;
+            prevCloseOp = JDialog.DISPOSE_ON_CLOSE;
+            dialogOverlay = null;
+        }
+
         new SwingWorker<T, Void>() {
             @Override
             protected T doInBackground() throws Exception {
@@ -1358,6 +1780,13 @@ public class ClientGUI extends JFrame {
             protected void done() {
                 richiestaInCorso = false;
                 busyOverlay.setVisible(false);
+                if (dialogModale != null) {
+                    dialogOverlay.setVisible(false);
+                    if (prevGlassPane != null) {
+                        dialogModale.setGlassPane(prevGlassPane);
+                    }
+                    dialogModale.setDefaultCloseOperation(prevCloseOp);
+                }
                 try {
                     T result = get();
                     if (onSuccess != null) {
@@ -1366,11 +1795,20 @@ public class ClientGUI extends JFrame {
                 } catch (Exception ex) {
                     Throwable causa = ex.getCause() != null ? ex.getCause() : ex;
                     if (causa instanceof ServerException) {
-                        avviso(causa.getMessage());
-                    } else if (causa instanceof IOException) {
-                        errore("Errore di comunicazione con il server:\n" + causa.getMessage());
+                        if (dialogModale != null && dialogModale.isDisplayable()) {
+                            JOptionPane.showMessageDialog(dialogModale, causa.getMessage(),
+                                    "Attenzione", JOptionPane.WARNING_MESSAGE);
+                        } else {
+                            avviso(causa.getMessage());
+                        }
+                    } else if (causa instanceof IOException ioEx) {
+                        gestisciDisconnessione(ioEx, dialogModale);
                     } else {
                         errore("Errore inatteso:\n" + causa.getMessage());
+                    }
+                } finally {
+                    if (onFinally != null) {
+                        onFinally.run();
                     }
                 }
             }
@@ -1378,7 +1816,54 @@ public class ClientGUI extends JFrame {
     }
 
     /**
+     * Gestisce la perdita della connessione TCP azzerando la sessione locale
+     * e offrendo all'utente la possibilità di riconnettersi al server.
+     *
+     * @param ex errore di I/O rilevato durante la comunicazione
+     * @param dialogModale eventuale dialogo modale aperto da chiudere
+     */
+    private void gestisciDisconnessione(IOException ex, JDialog dialogModale) {
+        if (dialogModale != null) {
+            dialogModale.dispose();
+        }
+        pulisciStatoSessione();
+        try {
+            conn.close();
+        } catch (IOException ignored) {
+            // Chiusura best-effort della connessione interrotta.
+        }
+        cardLayout.show(rootPanel, CARD_HOME);
+        int scelta = JOptionPane.showConfirmDialog(this,
+                "Connessione con il server interrotta:\n" + ex.getMessage()
+                + "\n\nLa sessione locale è stata chiusa. Vuoi riconnetterti ora?",
+                "Connessione persa", JOptionPane.YES_NO_OPTION, JOptionPane.ERROR_MESSAGE);
+        if (scelta == JOptionPane.YES_OPTION) {
+            ClientConnection nuova = apriDialogConnessione();
+            if (nuova != null) {
+                conn = nuova;
+                return;
+            }
+        }
+        dispose();
+        System.exit(0);
+    }
+
+    /**
+     * Crea un pannello trasparente che blocca i clic del mouse e mostra il cursore di attesa.
+     *
+     * @return livello di blocco trasparente riutilizzabile come glass pane
+     */
+    private static JPanel creaBusyOverlay() {
+        JPanel overlay = new JPanel();
+        overlay.setOpaque(false);
+        overlay.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        overlay.addMouseListener(new MouseAdapter() { });
+        return overlay;
+    }
+
+    /**
      * Crea una scheda tabellare con filtro titolo e pulsanti operativi per il proiezionista.
+     *
      * @param filtro campo di testo per filtrare il titolo
      * @param tbl tabella da mostrare
      * @param ricarica azione di ricaricamento
@@ -1401,6 +1886,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Crea un modello tabella di sola lettura.
+     *
      * @param colonne intestazioni delle colonne
      * @return modello tabella non modificabile
      */
@@ -1415,6 +1901,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Crea una tabella configurata a selezione singola con eventuale azione su doppio clic.
+     *
      * @param mod modello dati associato
      * @param onDoubleClick azione facoltativa sul doppio clic
      * @return tabella configurata
@@ -1439,6 +1926,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Imposta le larghezze preferite delle colonne di una tabella.
+     *
      * @param tbl tabella da configurare
      * @param widths larghezze in pixel nell'ordine delle colonne
      */
@@ -1450,6 +1938,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Popola un modello tabella con un elenco di proiezioni.
+     *
      * @param mod modello di destinazione
      * @param righe proiezioni da inserire
      */
@@ -1465,6 +1954,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Popola un modello tabella con le prenotazioni del cliente.
+     *
      * @param mod modello di destinazione
      * @param righe prenotazioni da inserire
      */
@@ -1480,6 +1970,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Popola un modello tabella con le prenotazioni visibili al bigliettaio.
+     *
      * @param mod modello di destinazione
      * @param righe prenotazioni da inserire
      */
@@ -1495,6 +1986,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Crea un pannello riquadrato per i moduli di inserimento dati.
+     *
      * @param titolo testo del bordo titolato
      * @return pannello form pronto all'uso
      */
@@ -1507,6 +1999,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Crea un'etichetta in grassetto usata come intestazione di schermata.
+     *
      * @param testo testo da visualizzare
      * @param size dimensione del carattere
      * @param align allineamento orizzontale Swing
@@ -1520,6 +2013,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Crea un pulsante con listener associato.
+     *
      * @param testo etichetta del pulsante
      * @param listener azione al clic
      * @return pulsante configurato
@@ -1532,6 +2026,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Associa la pressione del tasto Invio a una lista di campi di testo.
+     *
      * @param listener azione da eseguire
      * @param campi campi di testo da collegare
      */
@@ -1543,6 +2038,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Crea una barra orizzontale allineata a destra.
+     *
      * @param comps componenti da aggiungere
      * @return pannello barra
      */
@@ -1556,6 +2052,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Impila verticalmente una serie di pulsanti con spaziatura uniforme.
+     *
      * @param btns pulsanti da impilare
      * @return pannello verticale
      */
@@ -1569,6 +2066,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Restituisce vincoli standard per {@link GridBagLayout}.
+     *
      * @return oggetto <code>GridBagConstraints</code> preconfigurato
      */
     private static GridBagConstraints gbc() {
@@ -1581,6 +2079,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Aggiunge una coppia etichetta-campo su una riga di un {@link GridBagLayout}.
+     *
      * @param p pannello contenitore
      * @param row indice di riga
      * @param label testo dell'etichetta
@@ -1599,6 +2098,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Aggiunge un componente che occupa entrambe le colonne di un modulo.
+     *
      * @param p pannello contenitore
      * @param row indice di riga
      * @param c componente da inserire
@@ -1614,6 +2114,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Aggiunge una coppia etichetta in grassetto e valore in una griglia informativa.
+     *
      * @param p pannello griglia
      * @param label testo descrittivo
      * @param val etichetta con il valore dinamico
@@ -1627,6 +2128,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Tronca i millisecondi di un timestamp SQL per migliorare la leggibilità.
+     *
      * @param ts stringa timestamp ricevuta dal server
      * @return stringa data/ora formattata
      */
@@ -1639,6 +2141,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Converte in modo sicuro un timestamp SQL in {@link LocalDateTime}.
+     *
      * @param ts stringa timestamp da convertire
      * @return istante convertito, oppure {@link LocalDateTime#MIN} se non valido
      */
@@ -1652,6 +2155,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Mostra un messaggio informativo modale.
+     *
      * @param msg testo del messaggio
      * @param titolo titolo della finestra
      */
@@ -1661,6 +2165,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Mostra un messaggio di avviso modale.
+     *
      * @param msg testo dell'avviso
      */
     private void avviso(String msg) {
@@ -1669,6 +2174,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Mostra un messaggio di errore modale.
+     *
      * @param msg testo dell'errore
      */
     private void errore(String msg) {
@@ -1677,6 +2183,7 @@ public class ClientGUI extends JFrame {
 
     /**
      * Chiede conferma Sì/No all'utente tramite finestra modale.
+     *
      * @param msg testo della domanda
      * @param titolo titolo della finestra
      * @return <code>true</code> se l'utente seleziona Sì
