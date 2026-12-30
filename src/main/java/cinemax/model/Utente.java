@@ -17,16 +17,28 @@ import java.io.Serializable;
  * La classe implementa {@link Serializable} per consentire l'eventuale serializzazione
  * degli oggetti.
  * </p>
+ *
+ * @author Costantini Marco
+ * @author Colombo Davide
+ * @author Bonza Lorenzo
  */
 public class Utente implements Serializable {
-    private static final long serialVersionUID = 1L; // Necessario per la serializzazione
+    /** Versione per la serializzazione salvata in <code>serialVersionUID</code>. */
+    private static final long serialVersionUID = 1L;
     
+    /** Nome di battesimo dell'utente memorizzato in <code>nome</code>. */
     private String nome;
+    /** Cognome dell'utente memorizzato in <code>cognome</code>. */
     private String cognome;
+    /** Identificativo univoco di accesso memorizzato in <code>username</code>. */
     private String username;
-    private String passwordCifrata; // La specifica richiede password cifrata
-    private String dataNascita; // Facoltativa
+    /** Hash della password dell'utente memorizzato in <code>passwordCifrata</code>. */
+    private String passwordCifrata;
+    /** Data di nascita facoltativa memorizzata in <code>dataNascita</code>. */
+    private String dataNascita;
+    /** Luogo di domicilio dell'utente memorizzato in <code>luogoDomicilio</code>. */
     private String luogoDomicilio;
+    /** Ruolo autorizzativo assegnato all'utente memorizzato in <code>ruolo</code>. */
     private Ruolo ruolo;
 
     /**

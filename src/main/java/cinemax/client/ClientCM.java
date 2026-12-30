@@ -19,19 +19,28 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Scanner;
 
 /**
  * Client testuale (CLI) dell'applicazione CineMax.
  * Permette di collegarsi a {@code ServerCM} e utilizzare tutte le funzionalita
  * per utenti guest, clienti registrati, proiezionisti e bigliettai.
+ *
+ * @author Costantini Marco
+ * @author Colombo Davide
+ * @author Bonza Lorenzo
  */
 public class ClientCM {
 
+    /** Host predefinito del server salvato in <code>DEFAULT_HOST</code>. */
     private static final String DEFAULT_HOST = "localhost";
+    /** Porta TCP predefinita del server salvata in <code>DEFAULT_PORT</code>. */
     private static final int DEFAULT_PORT = 12345;
 
+    /** Scanner di input da console salvato in <code>scanner</code>. */
     private final Scanner scanner;
+    /** Gestore della connessione TCP salvato in <code>conn</code>. */
     private final ClientConnection conn;
 
     /**
@@ -191,7 +200,22 @@ public class ClientCM {
             System.out.println("\nProiezioni nei prossimi 3 mesi:");
             stampaListaProiezioni(neiTreMesi);
             if (!neiTreMesi.isEmpty()) {
-                selezionaEDettaglioProiezione(null);
+                Integer id = leggiInteroOpzionale("Inserisci ID proiezione per vedere i dettagli (invio per tornare): ");
+                if (id == null) {
+                    return;
+                }
+                boolean presente = false;
+                for (ProiezioneInfo p : neiTreMesi) {
+                    if (p.idProiezione() == id) {
+                        presente = true;
+                        break;
+                    }
+                }
+                if (!presente) {
+                    System.out.println("ID non presente tra le proiezioni dei prossimi 3 mesi.");
+                    return;
+                }
+                stampaDettaglioProiezione(conn.visualizzaProiezione(id));
             }
         } catch (ServerException e) {
             System.out.println("Errore ricerca: " + e.getMessage());
@@ -408,10 +432,10 @@ public class ClientCM {
             }
 
             System.out.print("Azione (M = Modifica data/proiezione, C = Cancella, Invio = Indietro): ");
-            String azione = scanner.nextLine().trim().toUpperCase();
+            String azione = scanner.nextLine().trim().toUpperCase(Locale.ROOT);
             if ("M".equals(azione)) {
                 System.out.print("Codice prenotazione da modificare: ");
-                String codice = scanner.nextLine().trim().toUpperCase();
+                String codice = scanner.nextLine().trim().toUpperCase(Locale.ROOT);
                 if (codice.isEmpty()) {
                     System.out.println("Codice prenotazione non valido.");
                     return;
@@ -490,7 +514,7 @@ public class ClientCM {
                 System.out.println("Prenotazione " + res[0] + " aggiornata! Nuovo totale: EUR " + res[1]);
             } else if ("C".equals(azione)) {
                 System.out.print("Codice prenotazione da cancellare: ");
-                String codice = scanner.nextLine().trim().toUpperCase();
+                String codice = scanner.nextLine().trim().toUpperCase(Locale.ROOT);
                 if (codice.isEmpty()) {
                     System.out.println("Codice prenotazione non valido.");
                     return;
@@ -648,12 +672,23 @@ public class ClientCM {
             }
 
             System.out.print("Azione (M = Modifica, E = Elimina, S = Statistiche, Invio = Indietro): ");
-            String azione = scanner.nextLine().trim().toUpperCase();
+            String azione = scanner.nextLine().trim().toUpperCase(Locale.ROOT);
             if (azione.isEmpty()) {
                 return;
             }
             Integer id = leggiInteroOpzionale("ID proiezione: ");
             if (id == null) {
+                return;
+            }
+            boolean presente = false;
+            for (ProiezioneInfo p : future) {
+                if (p.idProiezione() == id) {
+                    presente = true;
+                    break;
+                }
+            }
+            if (!presente) {
+                System.out.println("ID non presente tra le proiezioni pianificate visualizzate.");
                 return;
             }
 
@@ -740,7 +775,7 @@ public class ClientCM {
             return;
         }
         System.out.print("Inserisci codice prenotazione per i dettagli (invio per tornare): ");
-        String codice = scanner.nextLine().trim().toUpperCase();
+        String codice = scanner.nextLine().trim().toUpperCase(Locale.ROOT);
         if (codice.isEmpty()) {
             return;
         }

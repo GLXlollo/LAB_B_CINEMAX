@@ -25,18 +25,31 @@ import java.util.List;
 /**
  * Gestisce la connessione TCP verso {@code ServerCM} e incapsula il protocollo
  * testuale di richiesta/risposta per tutte le operazioni del client CineMax.
+ *
+ * @author Costantini Marco
+ * @author Colombo Davide
+ * @author Bonza Lorenzo
  */
 public class ClientConnection implements Closeable {
 
+    /** Indirizzo IP o hostname del server salvato in <code>host</code>. */
     private final String host;
+    /** Porta TCP del server salvata in <code>port</code>. */
     private final int port;
+    /** Socket TCP attivo salvato in <code>socket</code>. */
     private Socket socket;
+    /** Stream di lettura testuale dal server salvato in <code>in</code>. */
     private BufferedReader in;
+    /** Stream di scrittura testuale verso il server salvato in <code>out</code>. */
     private PrintWriter out;
+    /** Flag <code>ultimaListaTroncata</code> vero se l'ultima risposta a elenco e stata limitata dal server. */
     private boolean ultimaListaTroncata;
+    /** Flag <code>dataNascitaPresente</code> vero se l'account autenticato ha una data di nascita salvata. */
     private boolean dataNascitaPresente;
+    /** Formattatore <code>SERVER_TIME_FMT</code> per i timestamp restituiti da {@code ORARIO_SERVER}. */
     private static final DateTimeFormatter SERVER_TIME_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    /** Differenza temporale <code>offsetOrologioServer</code> tra l'orologio locale e quello del server. */
     private volatile Duration offsetOrologioServer = Duration.ZERO;
 
     /**
@@ -231,6 +244,19 @@ public class ClientConnection implements Closeable {
         dataNascitaPresente = false;
     }
 
+    /**
+     * Registra un nuovo account cliente sul server.
+     *
+     * @param username username univoco scelto dal cliente
+     * @param nome nome del cliente
+     * @param cognome cognome del cliente
+     * @param password password in chiaro (cifrata lato server con SHA-256)
+     * @param dataNascita data di nascita {@code YYYY-MM-DD} oppure stringa vuota
+     * @param domicilio luogo di domicilio del cliente
+     * @return messaggio di conferma restituito dal server
+     * @throws IOException in caso di errore di comunicazione
+     * @throws ServerException se i dati non sono validi o lo username esiste gia
+     */
     public String registraCliente(String username, String nome, String cognome, String password,
                                   String dataNascita, String domicilio) throws IOException, ServerException {
         String[] parti = sendSingle("REGISTER", username, nome, cognome, password, dataNascita, domicilio);
@@ -491,6 +517,14 @@ public class ClientConnection implements Closeable {
         return risultato;
     }
 
+    /**
+     * Richiede data e ora correnti del server e aggiorna lo scostamento locale
+     * {@code offsetOrologioServer}.
+     *
+     * @return istante corrente del server
+     * @throws IOException in caso di errore di comunicazione o formato non valido
+     * @throws ServerException se il server segnala un errore
+     */
     public LocalDateTime orarioServer() throws IOException, ServerException {
         String[] parti = sendSingle("ORARIO_SERVER");
         if (parti.length < 2) {
@@ -505,10 +539,20 @@ public class ClientConnection implements Closeable {
         }
     }
 
+    /**
+     * Restituisce la stima dell'istante corrente del server usando l'ultimo offset rilevato.
+     *
+     * @return data e ora correnti sincronizzate con il server
+     */
     public LocalDateTime nowServer() {
         return LocalDateTime.now().plus(offsetOrologioServer);
     }
 
+    /**
+     * Restituisce la data odierna sincronizzata con l'orologio del server.
+     *
+     * @return data corrente del server
+     */
     public LocalDate todayServer() {
         return nowServer().toLocalDate();
     }
@@ -613,9 +657,10 @@ public class ClientConnection implements Closeable {
         for (int i = 0; i < args.length; i++) {
             if (i > 0) sb.append('|');
             String val = args[i] == null ? "" : args[i];
-            if (val.indexOf('|') >= 0 || val.indexOf('\n') >= 0 || val.indexOf('\r') >= 0) {
+            if (val.indexOf('|') >= 0 || val.indexOf(';') >= 0
+                    || val.indexOf('\n') >= 0 || val.indexOf('\r') >= 0) {
                 throw new ServerException(
-                        "I dati inseriti non possono contenere il carattere '|' né interruzioni di riga.");
+                        "I dati inseriti non possono contenere i caratteri '|' o ';' né interruzioni di riga.");
             }
             sb.append(val);
         }

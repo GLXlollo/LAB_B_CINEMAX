@@ -11,16 +11,28 @@ import java.util.UUID;
 /**
  * Rappresenta una prenotazione di biglietti per una proiezione.
  * Contiene i dati del cliente, del film, della data e dei costi associati.
+ *
+ * @author Costantini Marco
+ * @author Colombo Davide
+ * @author Bonza Lorenzo
  */
 public class Prenotazione implements Serializable {
+    /** Versione per la serializzazione salvata in <code>serialVersionUID</code>. */
     private static final long serialVersionUID = 1L;
 
+    /** Codice identificativo univoco di 8 caratteri memorizzato in <code>codiceUnivoco</code>. */
     private String codiceUnivoco;
+    /** Username del cliente intestatario memorizzato in <code>usernameCliente</code>. */
     private String usernameCliente;
+    /** Titolo del film prenotato memorizzato in <code>titoloFilm</code>. */
     private String titoloFilm;
+    /** Data e ora della proiezione memorizzata in <code>dataOraProiezione</code>. */
     private String dataOraProiezione;
+    /** Numero di biglietti acquistati memorizzato in <code>numeroBiglietti</code>. */
     private int numeroBiglietti;
+    /** Prezzo di un singolo biglietto memorizzato in <code>costoUnitario</code>. */
     private double costoUnitario;
+    /** Importo complessivo della prenotazione memorizzato in <code>costoTotale</code>. */
     private double costoTotale;
     
     /**
@@ -46,16 +58,16 @@ public class Prenotazione implements Serializable {
     }
 
     /**
- * Costruttore per ricostruire una prenotazione già esistente (ad esempio letta dal database).
- * Utilizza i dati completi già salvati, senza generare un nuovo codice univoco.
- * @param codiceUnivoco il codice univoco della prenotazione
- * @param usernameCliente lo username del cliente
- * @param titoloFilm il titolo del film
- * @param dataOraProiezione la data e l'ora della proiezione
- * @param numeroBiglietti il numero di biglietti
- * @param costoUnitario il prezzo unitario del biglietto
- * @param costoTotale il costo totale della prenotazione
- */
+     * Costruttore per ricostruire una prenotazione già esistente (ad esempio letta dal database).
+     * Utilizza i dati completi già salvati, senza generare un nuovo codice univoco.
+     * @param codiceUnivoco il codice univoco della prenotazione
+     * @param usernameCliente lo username del cliente
+     * @param titoloFilm il titolo del film
+     * @param dataOraProiezione la data e l'ora della proiezione
+     * @param numeroBiglietti il numero di biglietti
+     * @param costoUnitario il prezzo unitario del biglietto
+     * @param costoTotale il costo totale della prenotazione
+     */
     public Prenotazione(String codiceUnivoco, String usernameCliente, String titoloFilm, 
                         String dataOraProiezione, int numeroBiglietti, double costoUnitario, double costoTotale) {
         this.codiceUnivoco = codiceUnivoco;

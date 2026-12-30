@@ -6,10 +6,13 @@ Bonza Lorenzo , 760667 , VA
 package cinemax.server;
 
 import java.io.BufferedReader;
+import java.io.Console;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -39,26 +42,42 @@ import java.util.concurrent.Executors;
  * Server centrale dell'applicazione CineMax.
  * Gestisce richieste concorrenti da client tramite Socket TCP e interagisce
  * con il database PostgreSQL dbCM garantendo consistenza transazionale.
+ *
+ * @author Costantini Marco
+ * @author Colombo Davide
+ * @author Bonza Lorenzo
  */
 public class ServerCM {
 
+    /** Porta TCP predefinita su cui ascolta il server, salvata in <code>DEFAULT_PORT</code>. */
     private static final int DEFAULT_PORT = 12345;
+    /** Alfabeto consentito per i codici prenotazione, salvato in <code>ALFANUMERICO</code>. */
     private static final String ALFANUMERICO = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    /** Generatore crittografico casuale per i codici univoci salvato in <code>RANDOM</code>. */
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    /** Prezzo massimo ammissibile per un biglietto salvato in <code>MAX_PREZZO</code>. */
     private static final double MAX_PREZZO = 9999.99;
+    /** Durata massima ammissibile per un film in minuti salvata in <code>MAX_DURATA_MINUTI</code>. */
     private static final int MAX_DURATA_MINUTI = 1440;
+    /** Eta minima massima configurabile salvata in <code>MAX_ETA_MINIMA</code>. */
     private static final int MAX_ETA_MINIMA = 21;
 
+    /** Formattatore rigoroso <code>DATA_FMT</code> per le date {@code YYYY-MM-DD}. */
     private static final DateTimeFormatter DATA_FMT =
             DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
+    /** Formattatore rigoroso <code>DATA_ORA_FMT</code> per i timestamp {@code YYYY-MM-DD HH:MM:SS}. */
     private static final DateTimeFormatter DATA_ORA_FMT =
             DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withResolverStyle(ResolverStyle.STRICT);
+    /** Formattatore rigoroso <code>DATA_ORA_SHORT_FMT</code> per i timestamp {@code YYYY-MM-DD HH:MM}. */
     private static final DateTimeFormatter DATA_ORA_SHORT_FMT =
             DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(ResolverStyle.STRICT);
 
+    /** URL JDBC del database PostgreSQL salvato in <code>dbUrl</code>. */
     private static String dbUrl;
+    /** Username di accesso a PostgreSQL salvato in <code>dbUser</code>. */
     private static String dbUser;
+    /** Password di accesso a PostgreSQL salvata in <code>dbPassword</code>. */
     private static String dbPassword;
 
     /**
@@ -78,8 +97,14 @@ public class ServerCM {
         dbUser = scanner.nextLine().trim();
         if (dbUser.isEmpty()) dbUser = "postgres";
 
-        System.out.print("Password PostgreSQL: ");
-        dbPassword = scanner.nextLine().trim();
+        Console console = System.console();
+        if (console != null) {
+            char[] pwd = console.readPassword("Password PostgreSQL: ");
+            dbPassword = pwd == null ? "" : new String(pwd);
+        } else {
+            System.out.print("Password PostgreSQL: ");
+            dbPassword = scanner.nextLine().trim();
+        }
 
         int port = DEFAULT_PORT;
         while (true) {
@@ -208,12 +233,28 @@ public class ServerCM {
     }
 
     /**
+     * Esegue l'escape dei caratteri jolly SQL ({@code \}, {@code %}, {@code _})
+     * per le query {@code LIKE ... ESCAPE '\'}.
+     *
+     * @param valore testo inserito dall'utente
+     * @return stringa sicura per l'uso dentro un pattern {@code LIKE}
+     */
+    private static String escapeLike(String valore) {
+        return valore.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+    }
+
+    /**
      * Gestore dedicato a ciascun client connesso al server.
      */
     private static class ClientHandler implements Runnable {
 
+        /** Socket TCP del client gestito salvato in <code>socket</code>. */
         private final Socket socket;
+        /** Username dell'utente autenticato nella sessione salvato in <code>loggedUsername</code>. */
         private String loggedUsername;
+        /** Ruolo dell'utente autenticato nella sessione salvato in <code>loggedRuolo</code>. */
         private String loggedRuolo;
 
         /**
@@ -262,7 +303,7 @@ public class ServerCM {
 
         private void elaboraRichiesta(String richiesta, PrintWriter out) {
             String[] parti = richiesta.split("\\|", -1);
-            String comando = parti[0].toUpperCase();
+            String comando = parti[0].toUpperCase(Locale.ROOT);
 
             try {
                 switch (comando) {
@@ -323,7 +364,8 @@ public class ServerCM {
                         out.println("ERR|Comando non riconosciuto: " + comando);
                 }
             } catch (Exception e) {
-                out.println("ERR|Errore interno server: " + e.getMessage());
+                System.err.println("Errore interno server: " + e.getMessage());
+                out.println("ERR|Errore interno del server");
             }
         }
 
@@ -488,7 +530,8 @@ public class ServerCM {
                 if ("23505".equals(e.getSQLState())) {
                     out.println("ERR|Username gia esistente");
                 } else {
-                    out.println("ERR|Errore registrazione: " + e.getMessage());
+                    System.err.println("Errore registrazione: " + e.getMessage());
+                    out.println("ERR|Errore durante la registrazione");
                 }
             }
         }
@@ -543,8 +586,8 @@ public class ServerCM {
                 "FROM proiezioni p JOIN film f ON p.id_film = f.id_film WHERE 1=1 "
             );
 
-            if (!titolo.isEmpty()) sql.append("AND LOWER(f.titolo) LIKE LOWER(?) ");
-            if (!genere.isEmpty()) sql.append("AND LOWER(f.genere) LIKE LOWER(?) ");
+            if (!titolo.isEmpty()) sql.append("AND LOWER(f.titolo) LIKE LOWER(?) ESCAPE '\\' ");
+            if (!genere.isEmpty()) sql.append("AND LOWER(f.genere) LIKE LOWER(?) ESCAPE '\\' ");
             if (dataDa != null) sql.append("AND p.data_ora_proiezione >= ? ");
             if (dataA != null) sql.append("AND p.data_ora_proiezione < ? ");
             if (prezzoMin != null) sql.append("AND p.prezzo_biglietto >= ? ");
@@ -565,8 +608,8 @@ public class ServerCM {
             try (Connection conn = getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql.toString())) {
                 int idx = 1;
-                if (!titolo.isEmpty()) ps.setString(idx++, "%" + titolo + "%");
-                if (!genere.isEmpty()) ps.setString(idx++, "%" + genere + "%");
+                if (!titolo.isEmpty()) ps.setString(idx++, "%" + escapeLike(titolo) + "%");
+                if (!genere.isEmpty()) ps.setString(idx++, "%" + escapeLike(genere) + "%");
                 if (dataDa != null) ps.setTimestamp(idx++, Timestamp.valueOf(dataDa.atStartOfDay()));
                 if (dataA != null) ps.setTimestamp(idx++, Timestamp.valueOf(dataA.plusDays(1).atStartOfDay()));
                 if (prezzoMin != null) ps.setDouble(idx++, prezzoMin);
@@ -687,7 +730,7 @@ public class ServerCM {
                             + "FROM proiezioni p JOIN film f ON p.id_film = f.id_film "
                             + "WHERE p.id_proiezione = ? FOR UPDATE OF p";
                     int postiDisponibili;
-                    double prezzoUnitario;
+                    BigDecimal prezzoUnitario;
                     Timestamp dataOraProj;
                     int etaMinima;
 
@@ -700,7 +743,7 @@ public class ServerCM {
                                 return;
                             }
                             postiDisponibili = rs.getInt("posti_disponibili");
-                            prezzoUnitario = rs.getDouble("prezzo_biglietto");
+                            prezzoUnitario = rs.getBigDecimal("prezzo_biglietto").setScale(2, RoundingMode.HALF_UP);
                             dataOraProj = rs.getTimestamp("data_ora_proiezione");
                             etaMinima = rs.getInt("eta_minima");
                         }
@@ -746,7 +789,9 @@ public class ServerCM {
 
                     // 6. Genera codice univoco e inserisce prenotazione
                     String codice = generaCodiceUnivocoUnico(conn);
-                    double costoTotale = Math.round(prezzoUnitario * numBiglietti * 100.0) / 100.0;
+                    BigDecimal costoTotale = prezzoUnitario
+                            .multiply(BigDecimal.valueOf(numBiglietti))
+                            .setScale(2, RoundingMode.HALF_UP);
 
                     String sqlInsert = "INSERT INTO prenotazioni (codice_univoco, username_cliente, id_proiezione, numero_biglietti, costo_unitario, costo_totale) "
                             + "VALUES (?, ?, ?, ?, ?, ?)";
@@ -755,13 +800,13 @@ public class ServerCM {
                         psIns.setString(2, username);
                         psIns.setInt(3, idProiezione);
                         psIns.setInt(4, numBiglietti);
-                        psIns.setDouble(5, prezzoUnitario);
-                        psIns.setDouble(6, costoTotale);
+                        psIns.setBigDecimal(5, prezzoUnitario);
+                        psIns.setBigDecimal(6, costoTotale);
                         psIns.executeUpdate();
                     }
 
                     conn.commit();
-                    out.println("OK|" + codice + "|" + String.format(Locale.US, "%.2f", costoTotale));
+                    out.println("OK|" + codice + "|" + costoTotale.toPlainString());
                 } catch (Exception e) {
                     conn.rollback();
                     throw e;
@@ -885,12 +930,27 @@ public class ServerCM {
                         }
                     }
 
+                    // Acquisisce i lock sulle due righe di proiezioni in ordine crescente di ID
+                    // per prevenire deadlock in caso di spostamenti incrociati concorrenti (A->B e B->A).
+                    int primoIdLock = Math.min(vecchioIdProiezione, nuovoIdProiezione);
+                    int secondoIdLock = Math.max(vecchioIdProiezione, nuovoIdProiezione);
+                    try (PreparedStatement psLockPair = conn.prepareStatement(
+                            "SELECT id_proiezione FROM proiezioni WHERE id_proiezione IN (?, ?) ORDER BY id_proiezione FOR UPDATE")) {
+                        psLockPair.setInt(1, primoIdLock);
+                        psLockPair.setInt(2, secondoIdLock);
+                        try (ResultSet rsPair = psLockPair.executeQuery()) {
+                            while (rsPair.next()) {
+                                // Lock acquisito in ordine deterministico.
+                            }
+                        }
+                    }
+
                     String sqlNew = "SELECT p.id_film, p.posti_disponibili, p.prezzo_biglietto, p.data_ora_proiezione, f.eta_minima "
                             + "FROM proiezioni p JOIN film f ON p.id_film = f.id_film "
                             + "WHERE p.id_proiezione = ? FOR UPDATE OF p";
                     int nuovoIdFilm;
                     int postiDisponibili;
-                    double nuovoPrezzo;
+                    BigDecimal nuovoPrezzo;
                     Timestamp nuovaDataOra;
                     int etaMinima;
 
@@ -904,7 +964,7 @@ public class ServerCM {
                             }
                             nuovoIdFilm = rsNew.getInt("id_film");
                             postiDisponibili = rsNew.getInt("posti_disponibili");
-                            nuovoPrezzo = rsNew.getDouble("prezzo_biglietto");
+                            nuovoPrezzo = rsNew.getBigDecimal("prezzo_biglietto").setScale(2, RoundingMode.HALF_UP);
                             nuovaDataOra = rsNew.getTimestamp("data_ora_proiezione");
                             etaMinima = rsNew.getInt("eta_minima");
                         }
@@ -956,18 +1016,20 @@ public class ServerCM {
                         psTake.executeUpdate();
                     }
 
-                    double nuovoCostoTotale = Math.round(nuovoPrezzo * numBiglietti * 100.0) / 100.0;
+                    BigDecimal nuovoCostoTotale = nuovoPrezzo
+                            .multiply(BigDecimal.valueOf(numBiglietti))
+                            .setScale(2, RoundingMode.HALF_UP);
                     try (PreparedStatement psUpd = conn.prepareStatement(
                             "UPDATE prenotazioni SET id_proiezione = ?, costo_unitario = ?, costo_totale = ? WHERE codice_univoco = ?")) {
                         psUpd.setInt(1, nuovoIdProiezione);
-                        psUpd.setDouble(2, nuovoPrezzo);
-                        psUpd.setDouble(3, nuovoCostoTotale);
+                        psUpd.setBigDecimal(2, nuovoPrezzo);
+                        psUpd.setBigDecimal(3, nuovoCostoTotale);
                         psUpd.setString(4, codice);
                         psUpd.executeUpdate();
                     }
 
                     conn.commit();
-                    out.println("OK|" + codice + "|" + String.format(Locale.US, "%.2f", nuovoCostoTotale));
+                    out.println("OK|" + codice + "|" + nuovoCostoTotale.toPlainString());
                 } catch (Exception e) {
                     conn.rollback();
                     throw e;
@@ -1156,6 +1218,10 @@ public class ServerCM {
             try (Connection conn = getConnection()) {
                 conn.setAutoCommit(false);
                 try {
+                    try (PreparedStatement psAdvLock = conn.prepareStatement(
+                            "SELECT pg_advisory_xact_lock(987654321)")) {
+                        psAdvLock.execute();
+                    }
                     int idFilm;
                     int durataEffettiva;
                     String notaMetadati = "";
@@ -1297,6 +1363,10 @@ public class ServerCM {
             try (Connection conn = getConnection()) {
                 conn.setAutoCommit(false);
                 try {
+                    try (PreparedStatement psAdvLock = conn.prepareStatement(
+                            "SELECT pg_advisory_xact_lock(987654321)")) {
+                        psAdvLock.execute();
+                    }
                     int durata;
                     double prezzoAttuale;
                     Timestamp dataAttuale;
@@ -1468,7 +1538,8 @@ public class ServerCM {
                   if ("23503".equals(e.getSQLState())) {
                       out.println("ERR|Impossibile eliminare: esistono gia prenotazioni per questa proiezione");
                   } else {
-                      out.println("ERR|Errore eliminazione: " + e.getMessage());
+                      System.err.println("Errore eliminazione proiezione: " + e.getMessage());
+                      out.println("ERR|Errore durante l'eliminazione della proiezione");
                   }
               } catch (Exception e) {
                   conn.rollback();
@@ -1552,12 +1623,12 @@ public class ServerCM {
                 + "JOIN film f ON p.id_film = f.id_film WHERE 1=1 "
             );
 
-            if (!codice.isEmpty()) sql.append("AND UPPER(pr.codice_univoco) LIKE UPPER(?) ");
+            if (!codice.isEmpty()) sql.append("AND UPPER(pr.codice_univoco) LIKE UPPER(?) ESCAPE '\\' ");
             if (!nomeCognome.isEmpty()) {
-                sql.append("AND (LOWER(u.nome || ' ' || u.cognome) LIKE LOWER(?) "
-                        + "OR LOWER(u.cognome || ' ' || u.nome) LIKE LOWER(?)) ");
+                sql.append("AND (LOWER(u.nome || ' ' || u.cognome) LIKE LOWER(?) ESCAPE '\\' "
+                        + "OR LOWER(u.cognome || ' ' || u.nome) LIKE LOWER(?) ESCAPE '\\') ");
             }
-            if (!titoloFilm.isEmpty()) sql.append("AND LOWER(f.titolo) LIKE LOWER(?) ");
+            if (!titoloFilm.isEmpty()) sql.append("AND LOWER(f.titolo) LIKE LOWER(?) ESCAPE '\\' ");
             if (dataDa != null) sql.append("AND p.data_ora_proiezione >= ? ");
             if (dataA != null) sql.append("AND p.data_ora_proiezione < ? ");
             sql.append("ORDER BY p.data_ora_proiezione ASC LIMIT ?");
@@ -1567,13 +1638,13 @@ public class ServerCM {
             try (Connection conn = getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql.toString())) {
                 int idx = 1;
-                if (!codice.isEmpty()) ps.setString(idx++, "%" + codice + "%");
+                if (!codice.isEmpty()) ps.setString(idx++, "%" + escapeLike(codice) + "%");
                 if (!nomeCognome.isEmpty()) {
-                    String pattern = "%" + nomeCognome.replaceAll("\\s+", " ") + "%";
+                    String pattern = "%" + escapeLike(nomeCognome.replaceAll("\\s+", " ")) + "%";
                     ps.setString(idx++, pattern);
                     ps.setString(idx++, pattern);
                 }
-                if (!titoloFilm.isEmpty()) ps.setString(idx++, "%" + titoloFilm + "%");
+                if (!titoloFilm.isEmpty()) ps.setString(idx++, "%" + escapeLike(titoloFilm) + "%");
                 if (dataDa != null) ps.setTimestamp(idx++, Timestamp.valueOf(dataDa.atStartOfDay()));
                 if (dataA != null) ps.setTimestamp(idx++, Timestamp.valueOf(dataA.plusDays(1).atStartOfDay()));
                 ps.setInt(idx++, maxRisultati + 1);

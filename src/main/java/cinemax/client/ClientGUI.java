@@ -856,6 +856,22 @@ public class ClientGUI extends JFrame {
         modelStor.setRowCount(0);
         modelOggi.setRowCount(0);
         modelBiglRicerca.setRowCount(0);
+        txtLoginUser.setText("");
+        txtLoginPass.setText("");
+        txtGuestTitolo.setText("");
+        txtFiltroTitolo.setText("");
+        txtFiltroGenere.setText("");
+        txtFiltroDataDa.setText("");
+        txtFiltroDataA.setText("");
+        txtFiltroPrezzoMin.setText("");
+        txtFiltroPrezzoMax.setText("");
+        txtFiltroPian.setText("");
+        txtFiltroStor.setText("");
+        txtBiglCodice.setText("");
+        txtBiglCliente.setText("");
+        txtBiglFilm.setText("");
+        txtBiglDataDa.setText("");
+        txtBiglDataA.setText("");
         btnImpostaDataNascita.setVisible(false);
     }
 

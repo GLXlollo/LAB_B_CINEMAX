@@ -11,21 +11,35 @@ import java.io.Serializable;
  * Rappresenta una proiezione cinematografica.
  * Contiene i dettagli del film, della data/ora, i costi e la gestione dei posti disponibili.
  * Ogni sala ha 200 posti totali.
+ *
+ * @author Costantini Marco
+ * @author Colombo Davide
+ * @author Bonza Lorenzo
  */
 public class Proiezione implements Serializable {
+    /** Versione per la serializzazione salvata in <code>serialVersionUID</code>. */
     private static final long serialVersionUID = 1L;
 
+    /** Data e ora della proiezione memorizzata in <code>dataOra</code>. */
     private String dataOra; // Es. "2026-05-15 21:00"
+    /** Titolo del film memorizzato in <code>titolo</code>. */
     private String titolo;
+    /** Genere cinematografico memorizzato in <code>genere</code>. */
     private String genere;
+    /** Regista del film memorizzato in <code>regista</code>. */
     private String regista;
+    /** Anno di uscita del film memorizzato in <code>anno</code>. */
     private int anno;
-    private int durata; // in minuti
+    /** Durata del film in minuti memorizzata in <code>durata</code>. */
+    private int durata;
+    /** Eta minima consigliata memorizzata in <code>etaMinima</code>. */
     private int etaMinima;
+    /** Costo unitario del biglietto memorizzato in <code>costoBiglietto</code>. */
     private double costoBiglietto;
     
-    // La sala ha 200 posti di default
+    /** Capienza massima della sala memorizzata in <code>POSTI_TOTALI</code>. */
     private final int POSTI_TOTALI = 200;
+    /** Contatore dei posti gia prenotati memorizzato in <code>postiPrenotati</code>. */
     private int postiPrenotati = 0;
 
 

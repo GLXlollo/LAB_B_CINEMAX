@@ -1,0 +1,1 @@
+packageSearchIndex = [{"l":"All Packages","u":"allpackages-index.html"},{"l":"cinemax"},{"l":"cinemax.client"},{"l":"cinemax.model"},{"l":"cinemax.server"}];updateSearchResults();

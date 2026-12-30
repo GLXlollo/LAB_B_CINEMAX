@@ -10,6 +10,10 @@ package cinemax.model;
  * Rappresenta i ruoli disponibili nel sistema CineMax.
  * Definisce le tipologie di account e i relativi permessi di accesso 
  * ai menu e alle funzionalità dell'applicazione.
+ *
+ * @author Costantini Marco
+ * @author Colombo Davide
+ * @author Bonza Lorenzo
  */
 public enum Ruolo {
     /** Utente registrato che consulta il palinsesto e gestisce le proprie prenotazioni. */
